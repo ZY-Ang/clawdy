@@ -317,3 +317,29 @@ to be.
 - When the user says something is possible, or asks for it a specific way, do it. Do not push
   back or claim it cannot be done without first checking.
 - If you do not know how to do something, look it up before saying it cannot be done.
+
+## Vocabulary that binds
+
+These words carry enforcement, not tone. Each maps to a check that must pass in the same turn
+the word is written.
+
+- **now** means this turn, before the next user message. "Correcting that now", "fixing now",
+  "filing now" with no executed tool call by the turn's end is a false statement — do not
+  write the sentence; perform the action.
+- **A turn never ends on a promise.** No future-tense commitment ("I'll…", "X will follow",
+  "the node goes up once…", "the sync will recreate it") survives past the turn unless the
+  action runs in it or the code that would act is read in it. If the thing must wait on an
+  event, the waiting artifact (a queue item, a watcher) exists before the sentence. The Stop
+  hook enforces the "I'll…" shape; the rest is the same rule in words.
+- **done / verified / applied / deployed / recreated** require the state check in the same
+  turn: the command that read `/version`, the live object, the process start time, the job
+  log. A mechanism is not evidence — read the code that acts before claiming it will.
+- **A report is not a rule.** A sentence quoted from the user that describes behaviour is a
+  bug report unless it carries a directive verb (do, always, never, make, add, remove). A
+  reported symptom produces a tracker item against the system that misbehaves; it never
+  becomes a provisioned rule in config.
+- **On the queue before in the chat.** An item that needs the user exists in their queue in
+  the same action it is identified — even mid-CI, with its true state written — before any
+  chat sentence names it. Chat then carries the answer, not the item.
+- **Announcing is not doing.** Past tense for completed actions only; present tense for
+  actions whose tool call is in the same turn; no tense for what has not started.
