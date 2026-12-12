@@ -85,6 +85,26 @@ Two exemptions, both load-bearing:
 outside what was asked. Per command — exporting it in a profile disables the rule permanently and
 silently.
 
+## The vocabulary: state words need the state read
+
+A third `Stop` hook, `no-unevidenced-claims`. The words **verified, deployed, applied, recreated,
+done** describe something observed — so a turn carrying one with **no tool call in it** cannot
+have observed anything. That is the shape it blocks: the confident sentence written from memory.
+
+It enforces a floor, not a grade. A turn that read `/version`, a job log or a process start time
+has a tool call and passes; whether the check was the right one stays the reader's to judge. A
+stricter rule would fire on correct output, and a guard that fires on right answers gets switched
+off — the same reasoning as the sibling hooks' exemptions.
+
+It exists because a mechanism is not evidence. The turn that ended "the deploy-sync recreates the
+workbenches" described code nobody had read; the code says workbenches are never recreated by a
+deploy. The word was confident, the belief was plausible, and both were wrong for a day.
+
+The sibling's verb list also gained the correction family — *correcting, fixing, changing,
+updating, editing, amending, reverting, patching* — after "Correcting that now" ended a turn with
+nothing executed. The verbs an agent can announce are an open class, and a closed list is out of
+date the first time someone invents one for it.
+
 ## A block explains itself once
 
 A hook's full rationale is written for the model, but a Stop hook's stderr goes to the transcript,

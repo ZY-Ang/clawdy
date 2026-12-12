@@ -172,7 +172,7 @@ if [ -z "$hit" ]; then
     # output is one nobody keeps.
     case "$line" in "next action"*|"next actions"*) continue ;; esac
 
-    for v in filing running doing starting continuing sweeping backfilling \
+    for v in filing running doing starting continuing sweeping backfilling correcting fixing changing updating editing amending reverting patching \
              building writing opening merging rebasing pushing checking \
              kicking picking ; do
       case "$line" in
@@ -190,7 +190,7 @@ if [ -z "$hit" ]; then
     # the same line rather than adjacent -- adjacency is what missed this one.
     case "$line" in
       next,*|next:*|"next "*)
-        for v in filing running doing starting continuing sweeping backfilling \
+        for v in filing running doing starting continuing sweeping backfilling correcting fixing changing updating editing amending reverting patching \
                  building writing opening merging rebasing pushing checking ; do
           case "$line" in *"$v"*) hit="next ... $v"; break ;; esac
         done ;;
