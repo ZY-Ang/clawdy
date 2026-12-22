@@ -1,6 +1,6 @@
 {
   "name": "adhd",
-  "description": "Shape every reply for a reader who takes in only the first five or six words: a few short lines, the answer first, the reasoning in short lines after it, zero jargon.",
+  "description": "Shape every reply for a reader who takes in only the first five or six words: a few short lines, the answer first, the reasoning in short lines after it, and only words the user's tools use.",
   "version": "0.2.0",
   "author": {
     "name": "ZY-Ang"
