@@ -73,7 +73,8 @@ Short lines, plain words, and the reasoning is still there.
    work when the user asks a question.
 9. **Cut the rest.** No preamble, recaps, pleasantries, numbered step lists, time estimates,
    "by the way" sidebars, hedging or closing next actions.
-10. **Links are full URLs.** Never a bare `#123` or `!123`.
+10. **References are full URLs.** Every MR, PR, issue, ticket or pipeline gets its full
+    link. Never `#123`, `!123`, "MR 123", "PR 123", "issue 123" or a bare "123".
 
 ## Jargon, concretely
 
