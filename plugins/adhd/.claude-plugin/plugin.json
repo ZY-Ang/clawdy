@@ -1,7 +1,7 @@
 {
   "name": "adhd",
-  "description": "Shape every reply for a reader with ADHD and explain it like they are new to the topic: next action first, numbered steps, zero jargon, and never cutting the context needed to understand it.",
-  "version": "0.1.0",
+  "description": "Shape every reply for a reader who takes in only the first five or six words: a few short lines, the answer first, the reasoning in short lines after it.",
+  "version": "0.2.0",
   "author": {
     "name": "ZY-Ang"
   },
