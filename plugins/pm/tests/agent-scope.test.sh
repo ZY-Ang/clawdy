@@ -1,11 +1,7 @@
 #!/bin/sh
-# Several agents, one tracker. Ordering says what is most important; nothing
-# said whose lane it is, so any agent could claim work another filed.
+# Agent lane scoping in the queue, claim, file-issue and ask-async, using fixtures only.
 #
-#   sh plugins/pm/tests/agent-scope.test.sh
-#
-# Fixtures throughout -- the queue reads BACKLOG_ISSUES_JSON and the claim reads
-# BACKLOG_ISSUE_JSON, so none of this needs a backend.
+# sh plugins/pm/tests/agent-scope.test.sh
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -24,9 +20,6 @@ ok()  { ran=$((ran+1)); printf 'ok   %s\n' "$1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"
         [ -n "${2:-}" ] && printf '       %s\n' "$2"; return 0; }
 
-# ---------------------------------------------------------------------------
-# the library, on its own
-# ---------------------------------------------------------------------------
 . "$LIB/agent-scope.sh"
 
 unset PM_AGENT 2>/dev/null || true
@@ -42,7 +35,7 @@ AGENT_OVERRIDE=worker-2
 [ "$(agent_name)" = worker-2 ] && ok "--agent beats PM_AGENT" || bad "--agent beats PM_AGENT" "$(agent_name)"
 AGENT_OVERRIDE=""
 
-# A name with a space becomes two labels, the second of which scopes nothing.
+# A name with a space would become two labels.
 agent_name_ok "worker-1"   && ok "plain name accepted"      || bad "plain name accepted"
 agent_name_ok "a.b_c-1"    && ok "dot underscore hyphen ok" || bad "dot underscore hyphen ok"
 agent_name_ok "two words"  && bad "a space is refused"      || ok "a space is refused"
@@ -59,9 +52,6 @@ agent_may_claim task agent-worker-2  && bad "own agent: other refused"        ||
 unset PM_AGENT
 agent_may_claim task agent-worker-2  && ok "unset claims anything"            || bad "unset claims anything"
 
-# ---------------------------------------------------------------------------
-# PM_AGENT=auto -- derived from the harness, so there is nothing to remember
-# ---------------------------------------------------------------------------
 CLAUDE_SESSIONS_DIR=$TMP/sessions; export CLAUDE_SESSIONS_DIR
 mkdir -p "$CLAUDE_SESSIONS_DIR"
 CLAUDE_PID=4242; export CLAUDE_PID
@@ -74,8 +64,7 @@ PM_AGENT=auto
 [ "$(agent_label)" = agent-clawdy-master ] && ok "auto produces a label" \
                                            || bad "auto produces a label" "$(agent_label)"
 
-# A free-text name is slugified rather than refused -- cloud sessions are called
-# things like "Homelab k3s hardware options".
+# Cloud session names are free text.
 printf '{"pid":4242,"name":"Homelab k3s HW options"}\n' > "$CLAUDE_SESSIONS_DIR/4242.json"
 [ "$(agent_name)" = homelab-k3s-hw-options ] && ok "a free-text name is slugified" \
                                              || bad "a free-text name is slugified" "$(agent_name)"
@@ -88,7 +77,6 @@ agent_may_claim task agent-clawdy-2 && ok "a former name is still this session" 
 agent_may_claim task agent-someone-else && bad "auto still refuses another agent" \
                                         || ok "auto still refuses another agent"
 
-# Unresolvable auto must be visible, not silently indistinguishable from unset.
 CLAUDE_PID=9999
 [ -z "$(agent_name)" ] && ok "auto with no record yields nothing" || bad "auto with no record yields nothing"
 agent_auto_unresolved && ok "and says so" || bad "and says so"
@@ -99,9 +87,6 @@ agent_auto_unresolved && bad "unset is not an unresolved auto" || ok "unset is n
 
 unset CLAUDE_PID CLAUDE_SESSIONS_DIR
 
-# ---------------------------------------------------------------------------
-# backlog-queue
-# ---------------------------------------------------------------------------
 cat > "$TMP/issues.json" <<'JSON'
 [
  {"number":1,"title":"mine","state":"OPEN","createdAt":"2026-01-01T00:00:00Z",
@@ -133,15 +118,10 @@ out=$(PM_AGENT=worker-1 q --agent worker-2)
 case "$out" in *"#2"*) ok "--agent overrides for the queue too" ;;
                *) bad "--agent overrides for the queue too" "$out" ;; esac
 
-# Hidden, not silently vanished: --blocked must account for it.
 out=$(PM_AGENT=worker-1 q --blocked)
 case "$out" in *"labelled for agent worker-2"*) ok "--blocked names the lane" ;;
                *) bad "--blocked names the lane" "$out" ;; esac
 
-# ---------------------------------------------------------------------------
-# backlog-claim -- the guardrail. A queue filter alone is routed around by
-# claiming the number directly.
-# ---------------------------------------------------------------------------
 mkdir -p "$TMP/repo" && cd "$TMP/repo"
 git init -q . 2>/dev/null; git config user.email a@b; git config user.name t
 git commit -q --allow-empty -m init 2>/dev/null
@@ -171,9 +151,6 @@ case "$r" in 1\|*belongs\ to\ agent*) bad "unset claims anything" "$r" ;;
 r=$(PM_AGENT=worker-1 claim_of '[{"name":"agent-worker-2"}]' )
 case "$r" in 1\|*) ok "refusal exits 1, not 2" ;; *) bad "refusal exits 1, not 2" "$r" ;; esac
 
-# ---------------------------------------------------------------------------
-# file-issue and ask-async -- the stamp, and the note that replays it
-# ---------------------------------------------------------------------------
 GH_ARGS=$TMP/gh-args; export GH_ARGS
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$GH_ARGS"\n[ "$1" = "label" ] && exit 0\necho "https://github.com/o/r/issues/42"\n' > "$TMP/bin/gh"
 chmod +x "$TMP/bin/gh"
@@ -195,13 +172,7 @@ out=$(PM_AGENT="two words" filed "bad name")
 case "$out" in *agent-*) bad "an unusable name is refused, not stamped" "$out" ;;
                *) ok "an unusable name is refused, not stamped" ;; esac
 
-# The note carries it, so `questions sync` re-files into the same lane rather
-# than replaying the question unlabelled.
-#
-# `find -exec grep -q` is NOT the assertion here. With no notes on disk find
-# still exits 0, so both directions of that test pass whatever the code does --
-# which is how the first draft of this reported a green stamp for a run that
-# had filed nothing at all.
+# Count the matches, because find -exec grep -q exits 0 when there are no notes.
 asked() {   # <question> ; writes notes under $TMP/q, prints the count found
   rm -rf "$TMP/q"; mkdir -p "$TMP/q"
   PATH="$TMP/bin:$PATH" sh "$BIN/ask-async" "$1" --blocked-on decision \
@@ -220,12 +191,9 @@ if [ "$n" -eq 0 ]; then bad "unset writes no agent line" "ask-async wrote no not
 elif [ -z "$(noteline agent)" ]; then ok "unset writes no agent line"
 else bad "unset writes no agent line" "agent field: '$(noteline agent)'"; fi
 
-# sync replays it: the axis loop must carry `agent` or the lane is lost on retry.
 grep -q 'for _ax in .*agent' "$BIN/questions" && ok "sync replays the agent field" \
   || bad "sync replays the agent field" "questions does not replay agent"
 
-# The warning must actually reach a caller -- a lane that silently does not
-# exist is the shape this repo keeps repeating.
 out=$(PM_AGENT=auto CLAUDE_PID=9999 CLAUDE_SESSIONS_DIR=$TMP/empty \
       BACKLOG_ISSUES_JSON=$TMP/issues.json BACKLOG_NOW=1800000000 \
       "$BIN/backlog-queue" 2>&1 >/dev/null)

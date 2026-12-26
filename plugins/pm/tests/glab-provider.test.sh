@@ -1,13 +1,7 @@
 #!/bin/sh
-# The gitlab provider, against a fake glab.
+# The gitlab provider against a fake glab that serves captured wire fixtures.
 #
-#   sh plugins/pm/tests/glab-provider.test.sh
-#
-# The fake is a shell script on PATH that dispatches on the subcommand and
-# cats the captured wire fixtures. Those fixtures came off a real glab run
-# against gitlab.com's public gitlab-org/cli project (`glab issue list` and
-# `glab issue view`, both `--output json`) -- a hand-written one would agree
-# with the bug it was meant to catch.
+# sh plugins/pm/tests/glab-provider.test.sh
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -23,8 +17,7 @@ ok()  { ran=$((ran+1)); printf 'ok   %s\n' "$1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"
         return 0; }
 
-# Page-mode fixtures: a full page of 100 rows, and a one-row last page, built
-# from the captured wire rows so the paging loop is tested against real shape.
+# A full page of 100 rows and a one-row last page.
 jq -s '.[0][0] as $r | [range(0;100) | $r]' "$FIX/issues-gitlab-shape.json" > "$TMP/full-page.json"
 jq -s '.[0][0:1]' "$FIX/issues-gitlab-shape.json" > "$TMP/one-row.json"
 
@@ -107,13 +100,11 @@ esac
 EOF
 chmod +x "$TMP/bin/glab"
 
-# run <fn> <args...> -> stdout of the provider function, with the fake glab
-# first on PATH and the provider sourced fresh in a subshell.
+# run <fn> <args...>: call a provider function in a subshell with the fake glab on PATH.
 run() {
   ( PATH="$TMP/bin:$PATH"; . "$LIB/provider-gitlab.sh"; "$@" )
 }
 
-# --- the trivial two ---------------------------------------------------------
 [ "$(run provider_name)" = "gitlab" ] && ok "provider_name is gitlab" || bad "provider_name"
 [ "$(run provider_pr_ref_mark)" = "!" ] && ok "the MR mark is !, not # -- # would read as an issue" || bad "pr_ref_mark"
 
@@ -123,7 +114,6 @@ else bad "available when glab is on PATH"; fi
 if ( PATH="$TMP/empty"; . "$LIB/provider-gitlab.sh"; provider_available )
 then bad "unavailable when glab is missing"; else ok "unavailable when glab is missing"; fi
 
-# --- provider_issues: the wire shape becomes the contract shape --------------
 out=$(run provider_issues owner/repo)
 [ $? -eq 0 ] || bad "provider_issues exit 0" "$out"
 jq -e 'length == 2' >/dev/null 2>&1 <<EOF && ok "two issues come back" || bad "two issues come back"
@@ -140,10 +130,8 @@ want=$(printf 'blockedBy,comments,createdAt,labels,number,state,title,updatedAt'
 [ "$(printf '%s' "$out" | jq -r '.[0].labels | join(" ")')" != "" ] && ok "labels are the strings" || bad "labels present"
 [ "$(printf '%s' "$out" | jq -r '.[0].comments | type')" = "array" ] && ok "comments is an empty array, never absent" || bad "comments array"
 [ "$(printf '%s' "$out" | jq -r '.[0].blockedBy | type')" = "array" ] && ok "blockedBy is an empty array, never absent" || bad "blockedBy array"
-# No repo -> no -R, and the queue must still work from inside a project dir.
 run provider_issues >/dev/null 2>&1 && ok "works without a repo argument" || bad "no-repo call"
 
-# --- provider_issue ----------------------------------------------------------
 one=$(run provider_issue 8511 owner/repo)
 [ $? -eq 0 ] || bad "provider_issue exit 0" "$one"
 [ "$(printf '%s' "$one" | jq -r '.number')" = "8511" ] && ok "issue number from iid" || bad "issue number"
@@ -153,8 +141,6 @@ case "$(printf '%s' "$one" | jq -r '.body')" in
   *) bad "description becomes body" ;;
 esac
 
-# --- provider_needs_human: an honest cannot-tell until the write half --------
-# --- needs-human: the whole answered-question loop turns on this -------------
 nh=$(run provider_needs_human owner/repo)
 [ $? -eq 0 ] && ok "needs-human exits 0 with a token" || bad "needs-human exit 0" "$nh"
 [ "$(printf '%s' "$nh" | jq -r 'length')" = "2" ] && ok "both labelled issues come back" \
@@ -164,33 +150,23 @@ k=$(printf '%s' "$nh" | jq -r '.[0] | keys | sort | join(",")')
 [ "$k" = "comments,number,title" ] && ok "the contract keys, nothing else" || bad "contract keys" "got: $k"
 ck=$(printf '%s' "$nh" | jq -r '.[0].comments[0] | keys | sort | join(",")')
 [ "$ck" = "author,body,createdAt,id" ] && ok "exactly the comment keys" || bad "comment keys" "got: $ck"
-# check-replies reads .author.login; GitLab's key is username. A provider that
-# passed the wire shape through would give every comment a null author.
+# GitLab's username must be mapped to author.login.
 [ "$(printf '%s' "$nh" | jq -r '.[0].comments[0].author.login')" = "ZY-Ang" ] \
   && ok "username is mapped to author.login" || bad "author.login mapping"
 
-# SYSTEM NOTES. GitLab puts "changed title from", "marked as related to" in the
-# same stream as human comments. check-replies asks whether the LAST comment
-# carries the agent mark -- so a system note after an agent reply reads as a
-# human answering, and a question still blocked gets reported ANSWERED. The
-# fixture has two of them, recorded after the agent's reply, deliberately.
+# System notes must be dropped, or one after an agent reply reads as a human answer.
 sys=$(printf '%s' "$nh" | jq -r '[ .[].comments[] | select(.body | test("changed title|marked as related")) ] | length')
 [ "$sys" = "0" ] && ok "system notes are excluded" || bad "system notes leaked" "$sys of them"
 blocked=$(printf '%s' "$nh" | jq -r '.[] | select(.number == 2) | .comments | length')
 [ "$blocked" = "2" ] && ok "only the two human-written notes survive" || bad "note count" "got $blocked"
 
-# ORDER IS THE ANSWER. Last comment marked -> still on the human; unmarked ->
-# answered. Both directions are pinned, because a reversed sort reports every
-# question as the opposite of what it is and still looks like it works.
+# Order decides who spoke last, so pin both directions.
 last2=$(printf '%s' "$nh" | jq -r '.[] | select(.number == 2) | .comments | last | .body')
 case "$last2" in "🤖"*) ok "issue 2: agent spoke last, still blocked" ;; *) bad "issue 2 last comment" "$last2" ;; esac
 last1=$(printf '%s' "$nh" | jq -r '.[] | select(.number == 1) | .comments | last | .body')
 case "$last1" in "🤖"*) bad "issue 1 last comment" "$last1" ;; *) ok "issue 1: human spoke last, answered" ;; esac
 
-# A BACKEND THAT CANNOT ANSWER IS NOT AN EMPTY BACKLOG. The suite had no
-# failing-backend case for needs-human at all, so a mutation turning a 401 into
-# [] with exit 0 -- the precise pretend-empty answer the header swears off --
-# passed everything.
+# A failing backend must not look like an empty backlog.
 ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_FAIL=1; export FAKE_GLAB_FAIL
   . "$LIB/provider-gitlab.sh"; provider_needs_human owner/repo >/dev/null 2>&1 )
 [ $? -eq 2 ] && ok "needs-human is 2 when the backend cannot answer" || bad "needs-human failure code"
@@ -198,7 +174,6 @@ nhout=$( PATH="$TMP/bin:$PATH"; FAKE_GLAB_FAIL=1; export FAKE_GLAB_FAIL
          . "$LIB/provider-gitlab.sh"; provider_needs_human owner/repo 2>/dev/null )
 [ -z "$nhout" ] && ok "and prints nothing rather than an empty list" || bad "needs-human printed on failure" "$nhout"
 
-# Only OPEN issues: a closed question is not waiting on anybody.
 ng="$TMP/log/nh.log"
 ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_LOG="$ng"; export FAKE_GLAB_LOG
   . "$LIB/provider-gitlab.sh"; provider_needs_human owner/repo >/dev/null 2>&1 )
@@ -207,25 +182,14 @@ case "$(cat "$ng" 2>/dev/null)" in
   *) bad "state=opened missing" "$(head -1 "$ng" 2>/dev/null)" ;;
 esac
 
-# --- _glab_project -----------------------------------------------------------
-# Both encoding mutations survived: the fake matches projects/* and then globs
-# that accept either form, so the subgroup case the comment calls out was
-# unverified. A subgroup path has more than one slash to encode.
+# A subgroup path has several slashes to encode.
 enc() { ( . "$LIB/provider-gitlab.sh"; _glab_project "$1" && printf '%s' "$PM_PROJ" ); }
 [ "$(enc owner/repo)" = "owner%2Frepo" ] && ok "a flat path encodes" || bad "flat encode" "$(enc owner/repo)"
 [ "$(enc group/sub/proj)" = "group%2Fsub%2Fproj" ] && ok "a subgroup path encodes EVERY slash" \
   || bad "subgroup encode" "$(enc group/sub/proj)"
 [ "$(enc a/b/c/d/e)" = "a%2Fb%2Fc%2Fd%2Fe" ] && ok "nesting is not capped" || bad "deep encode" "$(enc a/b/c/d/e)"
 
-# --- the fixes from the last round, each one revertible until now -----------
-# Eight fixes survived every mutation: they could be silently undone and the
-# suite stayed green. The H1 probe is the one that matters most -- it is the
-# regression this branch already paid to find once.
-
-# H1: the probe must hit the LINKS endpoint, not the issues list. An earlier
-# version probed `issues?per_page=1` -- the only one of the three readable
-# anonymously -- so it answered "there is a dependency graph" on an install
-# that could not read one.
+# The probe must hit the links endpoint, since the issues list is readable anonymously.
 pg="$TMP/log/deps.log"
 ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_LOG="$pg"; export FAKE_GLAB_LOG
   . "$LIB/provider-gitlab.sh"; provider_supports_deps owner/repo >/dev/null 2>&1 )
@@ -233,29 +197,24 @@ case "$(cat "$pg" 2>/dev/null)" in
   *links*) ok "supports_deps probes the links endpoint" ;;
   *) bad "supports_deps probes links" "$(cat "$pg" 2>/dev/null | tr '\n' ' ')" ;;
 esac
-# And it must say no when links are unreadable while issues are fine -- exactly
-# the anonymous case.
+# Unreadable links with readable issues must report no support.
 if ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_FAIL_ON=links; export FAKE_GLAB_FAIL_ON
      . "$LIB/provider-gitlab.sh"; provider_supports_deps owner/repo >/dev/null 2>&1 )
 then bad "supports_deps says yes when only links are unreadable"
 else ok "supports_deps says no when links are unreadable"; fi
 
-# The empty-project branch: no issues means nothing to hang a link off, so the
-# honest answer is "cannot tell", not "yes".
+# With no issues there is nothing to probe, so it cannot say yes.
 if ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_EMPTY=1; export FAKE_GLAB_EMPTY
      . "$LIB/provider-gitlab.sh"; provider_supports_deps owner/repo >/dev/null 2>&1 )
 then bad "supports_deps says yes with no issues to probe"
 else ok "supports_deps degrades when there is no issue to probe"; fi
 
-# A 401 on the per-issue NOTES call became comments:[] -- which check-replies
-# prints as "no replies yet" for a question whose thread it could not read.
-# The list call was fixed for this; the notes call was not.
+# A failed notes call must not become an empty thread.
 nhrc=$( PATH="$TMP/bin:$PATH"; FAKE_GLAB_FAIL_ON=notes; export FAKE_GLAB_FAIL_ON
         . "$LIB/provider-gitlab.sh"; provider_needs_human owner/repo >/dev/null 2>&1; echo $? )
 [ "$nhrc" = "2" ] && ok "a notes failure is 2, not an empty comment list" \
   || bad "needs-human notes failure" "got $nhrc"
 
-# Paging: a full first page must be followed by a second call.
 ppg="$TMP/log/page.log"
 ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_PAGES=1; FAKE_GLAB_LOG="$ppg"; PM_LIMIT=200
   export FAKE_GLAB_PAGES FAKE_GLAB_LOG PM_LIMIT
@@ -263,21 +222,18 @@ ppg="$TMP/log/page.log"
 [ "$(grep -c 'page=2' "$ppg" 2>/dev/null)" -ge 1 ] && ok "needs-human pages past the first 100" \
   || bad "needs-human paging" "no page=2 in the log"
 
-# PM_LIMIT is a CAP, not merely a stop-paging hint: this is the one function
-# that makes a call per row, so an overshoot costs a request each.
+# PM_LIMIT caps results, since each row costs a request.
 n=$( PATH="$TMP/bin:$PATH"; FAKE_GLAB_PAGES=1; PM_LIMIT=5
      export FAKE_GLAB_PAGES PM_LIMIT
      . "$LIB/provider-gitlab.sh"; provider_needs_human owner/repo 2>/dev/null | jq 'length' )
 [ "${n:-0}" -le 5 ] && ok "PM_LIMIT caps the rows returned" || bad "PM_LIMIT cap" "got $n rows"
 
-# A non-numeric PM_LIMIT made the paging guard error rather than compare, which
-# left the loop spinning.
+# A non-numeric PM_LIMIT must not leave the paging loop spinning.
 if ( PATH="$TMP/bin:$PATH"; PM_LIMIT=abc; export PM_LIMIT
      . "$LIB/provider-gitlab.sh"; provider_needs_human owner/repo >/dev/null 2>&1 )
 then bad "a non-numeric PM_LIMIT is rejected"; else ok "a non-numeric PM_LIMIT is rejected"; fi
 
-# M7: PROVIDER_ERR was set inside $( ), so callers printed a stale diagnostic
-# from an earlier call.
+# PROVIDER_ERR must not keep a stale message from an earlier call.
 perr=$( PATH="$TMP/empty"; . "$LIB/provider-gitlab.sh"
         PROVIDER_ERR=STALE; provider_blocked_by 2 >/dev/null 2>&1; printf '%s' "$PROVIDER_ERR" )
 case "$perr" in
@@ -286,10 +242,7 @@ case "$perr" in
   *) ok "the project-lookup diagnostic reaches the caller" ;;
 esac
 
-# THE TIE. sort_by(.createdAt) alone is stable, and GitLab returns notes
-# NEWEST FIRST -- so on a same-millisecond tie the OLDER note ended up last and
-# check-replies read the wrong speaker. Nothing in the captured fixtures ties,
-# so the fix was revertible until this fixture existed.
+# GitLab returns notes newest first, so a timestamp tie needs an explicit tiebreak.
 jq -n '[{id: 20, system: false, created_at: "2026-01-02T00:00:00.000Z",
          author: {username: "human"}, body: "HUMAN ANSWER"},
         {id: 10, system: false, created_at: "2026-01-02T00:00:00.000Z",
@@ -302,8 +255,7 @@ case "$tie" in
   *) bad "createdAt tie-break" "last was: $tie" ;;
 esac
 
-# DUPLICATE IIDS. select() emits one object per MATCH, so a list carrying the
-# same iid twice multiplied the output instead of producing one row per issue.
+# A repeated iid must not multiply the output.
 jq -s '.[0][0] as $r | [$r, $r]' "$FIX/issues-needs-human-gitlab-shape.json" > "$TMP/dup-issues.json"
 dup=$( PATH="$TMP/bin:$PATH"; FAKE_GLAB_ISSUES="$TMP/dup-issues.json"; export FAKE_GLAB_ISSUES
        . "$LIB/provider-gitlab.sh"
@@ -311,9 +263,7 @@ dup=$( PATH="$TMP/bin:$PATH"; FAKE_GLAB_ISSUES="$TMP/dup-issues.json"; export FA
 [ "${dup:-0}" -eq 1 ] && ok "a duplicate iid yields exactly one row" \
   || bad "duplicate iid rows" "got $dup from a 2-entry list of the same iid"
 
-# set -u is what check-replies runs, and the provider is sourced into it. A
-# cleanup naming a variable assigned later is an abrupt exit with a raw shell
-# error there, not the contract's 2 -- and it takes the temp files with it.
+# check-replies sources the provider under set -u.
 urc=$( PATH="$TMP/bin:$PATH"
        sh -c 'set -u; . "$1"; provider_needs_human owner/repo >/dev/null 2>&1; echo "rc=$?"' _ "$LIB/provider-gitlab.sh" 2>/dev/null )
 case "$urc" in
@@ -321,7 +271,6 @@ case "$urc" in
   *) bad "needs-human under set -u" "exited abruptly: [$urc]" ;;
 esac
 
-# Nothing asserted on leftovers, so every leak fix was unguarded.
 LEAKD=$(mktemp -d)
 ( PATH="$TMP/bin:$PATH"; TMPDIR="$LEAKD"; export TMPDIR
   . "$LIB/provider-gitlab.sh"
@@ -335,10 +284,7 @@ left=$(find "$LEAKD" -type f 2>/dev/null | wc -l)
   || bad "temp files leaked" "$left left in TMPDIR"
 rm -rf "$LEAKD" 2>/dev/null
 
-# unlink must reject a non-numeric blocker BEFORE the network read: --argjson
-# on a non-JSON value is a jq usage error, and 2>/dev/null turned that into
-# "there is no such link" -- the could-not-ask/there-is-nothing collapse the
-# contract forbids.
+# A non-numeric blocker is refused before the network read, or the jq error reads as "no such link".
 ul="$TMP/log/unlink-bad.log"
 uerr=$( PATH="$TMP/bin:$PATH"; FAKE_GLAB_LOG="$ul"; export FAKE_GLAB_LOG
         . "$LIB/provider-gitlab.sh"
@@ -351,22 +297,16 @@ esac
 [ ! -s "$ul" ] && ok "and rejects it without a network call" \
   || bad "unlink called the backend before validating" "$(tr '\n' ' ' < "$ul")"
 
-# --- the dependency graph ----------------------------------------------------
 [ "$(run provider_issue_id 2 owner/repo)" = "2" ] && ok "issue_id is the iid, which links take" || bad "issue_id"
 
-# The fixture holds a relates_to edge -- the only kind gitlab.com free can
-# create. relates_to is symmetric and carries no direction, so counting it as a
-# blocker would invent an ordering constraint nobody recorded.
+# relates_to has no direction, so it is not a blocker.
 bb=$(run provider_blocked_by 2 owner/repo)
 [ -z "$bb" ] && ok "relates_to is not a blocker" || bad "relates_to counted as a blocker" "$bb"
-# And the blocking edge IS reported, as the iid of the blocker.
 bb5=$(run provider_blocked_by 5 owner/repo)
 [ "$bb5" = "$(jq -r '.[0].iid' "$FIX/links-blocked-gitlab-shape.json")" ] \
   && ok "an is_blocked_by edge yields the blocker's iid" || bad "blocked_by iid" "got: $bb5"
 
-# THE RULE THE SUITE COULD NOT SEE. Mutating provider_link to send relates_to
-# passed 51/51: the fake 403s without inspecting the fields, so nothing pinned
-# the loudest line in PROVIDERS.md -- "never substitute a weaker edge".
+# provider_link must never substitute a weaker edge type.
 lg="$TMP/log/link.log"
 ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_LOG="$lg"; export FAKE_GLAB_LOG
   . "$LIB/provider-gitlab.sh"; provider_link 2 3 owner/repo >/dev/null 2>&1 )
@@ -374,30 +314,20 @@ case "$(cat "$lg" 2>/dev/null)" in
   *"link_type=is_blocked_by"*) ok "link asks for is_blocked_by, not a weaker edge" ;;
   *) bad "link_type sent" "$(cat "$lg" 2>/dev/null)" ;;
 esac
-# -F, not -f: the typed flag. A string iid is coerced by this backend, but the
-# github provider's 422 came from exactly this and the flag says what is meant.
+# Use -F so the iid is sent as a number.
 case "$(cat "$lg" 2>/dev/null)" in
   *"-F target_issue_iid"*) ok "the iid goes as a number, not a string" ;;
   *) bad "iid flag" "$(cat "$lg" 2>/dev/null)" ;;
 esac
 
-# A licence without blocking links fails LOUDLY, carrying GitLab's own words.
-# Silently degrading to relates_to would record the wrong claim.
+# A licence without blocking links must fail with GitLab's own message.
 lk=$( PATH="$TMP/bin:$PATH"; . "$LIB/provider-gitlab.sh"; provider_link 2 3 owner/repo >/dev/null 2>&1; printf '%s' "$PROVIDER_ERR" )
 case "$lk" in *"not available for current license"*) ok "link failure carries the licence message" ;; *) bad "link error" "$lk" ;; esac
 if ( PATH="$TMP/bin:$PATH"; . "$LIB/provider-gitlab.sh"; provider_link 2 3 owner/repo >/dev/null 2>&1 )
 then bad "link reports success on a 403"; else ok "link reports failure on a 403"; fi
 
-# unlink must DELETE the link's own id. The fake accepts any delete URL, so a
-# mutation sending the issue iid passed the whole suite -- the one thing this
-# function's comment says it exists to prevent.
-# Issue 5 in the fake serves links-blocked-gitlab-shape.json. That fixture is
-# the captured relates_to response with link_type flipped to is_blocked_by --
-# gitlab.com free cannot create a blocking link at all (403, licence), so the
-# enum value is the one thing that could not be captured there. It was verified
-# against a licensed instance: for "A is blocked by B", GET on A's side reports
-# is_blocked_by and GET on B's reports blocks. Everything else in the file is
-# off the wire.
+# unlink must DELETE the link's own id.
+# The blocked fixture is a captured relates_to response with link_type edited to is_blocked_by.
 ug="$TMP/log/unlink.log"
 ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_LOG="$ug"; export FAKE_GLAB_LOG
   . "$LIB/provider-gitlab.sh"; provider_unlink 5 3 owner/repo >/dev/null 2>&1 )
@@ -407,20 +337,16 @@ case "$(grep DELETE "$ug" 2>/dev/null)" in
   *) bad "unlink DELETE url" "$(grep DELETE "$ug" 2>/dev/null)" ;;
 esac
 
-# unlink needs the LINK's id, not either issue's. Passing an issue number there
-# deletes nothing; the lookup is the function's job, not the caller's.
 if ( PATH="$TMP/bin:$PATH"; . "$LIB/provider-gitlab.sh"; provider_unlink 2 99 owner/repo >/dev/null 2>&1 )
 then bad "unlink claims success for an edge that is not there"
 else ok "unlink fails when no is_blocked_by edge exists"; fi
 
-# Degrade, do not fail: an unreachable backend means "no dependency graph", so
-# the queue drops the dependents term instead of erroring.
+# An unreachable backend means no dependency graph, not an error.
 if ( PATH="$TMP/bin:$PATH"; FAKE_GLAB_FAIL=1; export FAKE_GLAB_FAIL; . "$LIB/provider-gitlab.sh"; provider_supports_deps owner/repo )
 then bad "supports_deps says yes with a dead backend"; else ok "supports_deps degrades when the backend is dead"; fi
 if ( PATH="$TMP/bin:$PATH"; PM_ASSUME_DEPS=1; export PM_ASSUME_DEPS; . "$LIB/provider-gitlab.sh"; provider_supports_deps owner/repo )
 then bad "PM_ASSUME_DEPS ignored"; else ok "PM_ASSUME_DEPS overrides the probe"; fi
 
-# --- paging: glab returns page one, thirty rows, silently ---------------------
 out=$(FAKE_GLAB_PAGE=1 run provider_issues owner/repo)
 [ $? -eq 0 ] || bad "paged provider_issues exit 0" "$out"
 [ "$(printf '%s' "$out" | jq 'length')" = "101" ] && ok "pages past a full page" \
@@ -429,7 +355,6 @@ out=$(FAKE_GLAB_PAGE=1 PM_LIMIT=50 run provider_issues owner/repo)
 [ "$(printf '%s' "$out" | jq 'length')" = "50" ] && ok "PM_LIMIT caps the queue" \
   || bad "PM_LIMIT caps the queue" "got $(printf '%s' "$out" | jq 'length')"
 
-# --- the write half: each call is the command line, verbatim ------------------
 log() { FAKE_GLAB_LOG="$TMP/log/calls" run "$@" >/dev/null 2>&1; cat "$TMP/log/calls"; rm -f "$TMP/log/calls"; }
 
 l=$(log provider_comment 5 "done, pushed" owner/repo)
@@ -467,11 +392,10 @@ n=$(run provider_find_pr feat/x owner/repo)
 [ "$n" = "3771" ] && ok "find-pr reads iid from the real mr-list wire shape" || bad "find-pr" "$n"
 run provider_find_pr feat/x >/dev/null 2>&1 && ok "find-pr works without a repo argument" || bad "find-pr no repo"
 
-# --- what a claim's MR is doing ------------------------------------------------
 act=$(run provider_pr_activity feat/x owner/repo)
 [ "$act" = "$(printf 'true\t2026-08-21T21:22:51.424Z')" ] \
   && ok "pr-activity reads draft and updated_at from the real mr-list wire shape" || bad "pr-activity" "$act"
-# Older GitLab spells a draft work_in_progress, with draft absent.
+# Older GitLab reports a draft as work_in_progress.
 jq '[.[0] | del(.draft) | .work_in_progress = true]' "$FIX/mrs-gitlab-shape.json" > "$TMP/mrs-wip.json"
 act=$(FAKE_GLAB_MRS="$TMP/mrs-wip.json" run provider_pr_activity feat/x owner/repo)
 case "$act" in true*) ok "work_in_progress counts as a draft" ;; *) bad "wip is a draft" "$act" ;; esac
@@ -484,13 +408,11 @@ act=$(FAKE_GLAB_MRS="$TMP/mrs-none.json" run provider_pr_activity feat/x owner/r
 ( FAKE_GLAB_FAIL=1 run provider_pr_activity feat/x owner/repo ) >/dev/null 2>&1
 [ $? -ne 0 ] && ok "a failing glab is not 'no MR'" || bad "pr-activity failure is a failure"
 
-# --- the backend's own words are never discarded -----------------------------
 out=$(FAKE_GLAB_FAIL=1 run provider_issues owner/repo 2>&1)
 [ $? -ne 0 ] && ok "a failing glab is a failing provider" || bad "failure exit"
 err=$(FAKE_GLAB_FAIL=1 bash -c 'PATH="$0/bin:$PATH"; . "$1/provider-gitlab.sh"; provider_issues owner/repo >/dev/null 2>&1; printf "%s" "$PROVIDER_ERR"' "$TMP" "$LIB")
 case "$err" in *"HTTP 502"*) ok "PROVIDER_ERR carries the backend diagnostic" ;; *) bad "PROVIDER_ERR" "$err" ;; esac
 
-# --- the repo argument reaches glab as -R ------------------------------------
 FAKE_GLAB_LOG="$TMP/log/calls" run provider_issues owner/repo >/dev/null 2>&1
 grep -q -- '-R owner/repo' "$TMP/log/calls" && ok "-R carries the repo" || bad "-R carries the repo" "$(cat "$TMP/log/calls")"
 

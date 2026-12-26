@@ -1,7 +1,7 @@
 {
   "name": "opinionated-claude",
   "description": "Install working conventions into your CLAUDE.md, with hooks that enforce them: act without asking permission, protect private detail in public repositories, and never claim something is verified without evidence.",
-  "version": "0.30.0",
+  "version": "0.32.0",
   "author": {
     "name": "ZY-Ang"
   },

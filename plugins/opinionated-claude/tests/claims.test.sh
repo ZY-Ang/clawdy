@@ -1,6 +1,5 @@
 #!/bin/sh
-# A state word describes something observed. A turn with no tool call knew
-# nothing, so its "verified" is a guess wearing a report's clothes.
+# Tests the no-unevidenced-claims Stop hook: a state word with no tool call in the turn is blocked.
 #
 #   sh plugins/opinionated-claude/tests/claims.test.sh
 
@@ -30,17 +29,14 @@ turn() {
 blocks() { if [ "$(turn "$2" "$3")" -eq 2 ]; then ok "$1"; else bad "$1" "not blocked"; fi; }
 allows() { if [ "$(turn "$2" "$3")" -eq 0 ]; then ok "$1"; else bad "$1" "blocked, should not be"; fi; }
 
-# --- the failure: the word with nothing read --------------------------------
 blocks "verified, no tools"  0 "The deployment is verified: routing is healthy and the certificates are fine."
 blocks "deployed, no tools"  0 "Deployed to the cluster; traffic is on the new image."
 blocks "is done, no tools"   0 "The migration is done."
 blocks "recreated, no tools" 0 "The container was recreated with the new pin."
 
-# --- the same words with a tool call are the point of the vocabulary --------
 allows "verified, one tool"  1 "Verified: /version reports v0.1.13 and healthz is green."
 allows "deployed, one tool"  1 "Deployed; /version confirms the commit."
 
-# --- reports that carry no state word are never this hook's business --------
 allows "no claim, no tools"  0 "Two nodes closed; the queue holds three decisions."
 allows "correcting-family report, no tools" 0 "Corrected the comment; the rule now reads right."
 

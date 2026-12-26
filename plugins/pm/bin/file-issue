@@ -1,55 +1,22 @@
 #!/bin/sh
-# File a GitHub issue in one line, so there is no reason not to.
-#
+# File an issue in one line.
 #   file-issue task "Retry logic is missing" --priority high --urgency low --size s
-#   file-issue question "Should deleted orders keep their invoice number?"
 #   file-issue task "Title" --priority med --urgency low --size m --body "detail"
 #   file-issue task "Title" --priority low --urgency low --size s --severity security
-#
-# Two kinds, deliberately:
-#
-#   task      untracked work. Actionable without anyone answering anything.
-#             Labelled `task`, plus the three axes the queue orders by.
-#             This is the checklist.
-#
-#   question  needs a decision only a person can make. Labelled `needs-human`,
-#             which agents skip when picking up work, so it will not be started
-#             on a guess. This is the async inbox.
-#
-#   task --needs-human   a task that waits on a person but needs a rich body --
-#             research, a comparison, evidence -- that ask-async has no room
-#             for. Labelled `task` and `needs-human`. The label follows who the
-#             item waits on, not which subcommand filed it.
-#
-# A TASK MUST CARRY --priority, --urgency AND --size. That is not tidiness: the
-# queue ranks on exactly those three, and backlog-queue treats a missing one as
-# priority-med/size-m so that unlabelled work is never buried. Which means an
-# unlabelled backlog does not rank badly -- it ranks FLAT. Everything ties on the
-# first four keys and falls through to issue number, which is arrival order, the
-# one thing the queue exists to replace. The default is right and it is also what
-# makes the failure silent.
-#
-# Measured on the repo this was designed from: 118 open issues, 0 carrying a
-# priority, filed one at a time by this command. Backfilling them took human
-# judgement and a full pass. Nothing stopped the next 118 arriving the same way.
-#
-# The precedent is ask-async, which already refuses without --blocked-on and
-# --assume. Same reasoning: the field that makes this useful later is mandatory
-# rather than encouraged.
-#
-# A QUESTION does not need them. It is not queued -- it sits in the needs-human
-# inbox until answered, and gets its axes when it turns into work.
-#
-# Everything else is optional. To pipe the body in, pass --body - explicitly:
 #   printf 'detail\n' | file-issue task "Title" --body -
-#
-# Requires: gh, authenticated.
+# Kinds:
+#   task                 labelled `task`; needs --priority, --urgency and --size
+#   task --needs-human   a task that waits on a person but needs a long body
+#   question             refused with a pointer to ask-async, except from `questions sync`
+# Flags: --priority high|med|low  --urgency high|low  --size s|m|l
+#        --severity data-loss-risk|security  --area NAME  --agent NAME
+#        --body TEXT|-  --needs-human  --repo owner/name  --dry-run
+# Env:   PM_REPO, PM_AGENT
+#        CLAUDE_ISSUE_REFILE  set by `questions sync` when replaying a note
+# Exit:  0 filed · 1 neither filed nor saved · 2 usage or refused · 3 saved to disk only
 
 set -eu
 
-# Everything posted from here is marked as agent-authored. See lib/agent-prefix.sh
-# -- on GitHub the agent posts under the human's own token, so the mark is the
-# only thing distinguishing the two.
 LIB=$(CDPATH= cd -- "$(dirname -- "$0")/../lib" && pwd)
 . "$LIB/agent-prefix.sh"
 . "$LIB/agent-scope.sh"
@@ -59,7 +26,7 @@ PM_LIB=$LIB
 . "$PM_LIB/load-provider.sh"
 pm_load_provider || exit 2
 
-usage() { sed -n '2,22p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,16p' "$0"; exit "${1:-0}"; }
 
 [ $# -ge 1 ] || usage 2
 case "$1" in -h|--help) usage 0 ;; esac
@@ -91,8 +58,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Validated before anything is created. A typo that reaches the tracker is a
-# label nothing sorts on, which is the same flat backlog by another route.
+# Validate before creating, since a mistyped label sorts as nothing.
 axis_ok() {
   _name=$1; _val=$2; _allowed=$3
   case " $_allowed " in
@@ -101,11 +67,7 @@ axis_ok() {
   esac
 }
 
-# CLAUDE_ISSUE_REFILE is `questions sync` replaying a note that failed to reach
-# the tracker. A note written before the axes existed cannot grow them
-# retroactively, and refusing here would strand it on disk forever -- losing the
-# work outright, which is worse than filing it unaxed. The note carries whatever
-# axes it was created with, so anything filed after this change keeps them.
+# A note replayed by `questions sync` may predate the axes, and refusing would strand it.
 if [ "$KIND" = task ] && [ -z "${CLAUDE_ISSUE_REFILE:-}" ]; then
   if [ -z "$PRIORITY" ] || [ -z "$URGENCY" ] || [ -z "$SIZE" ]; then
     cat >&2 <<'MSG'
@@ -138,12 +100,9 @@ fi
 
 [ -n "$SEVERITY" ] && { axis_ok severity "$SEVERITY" "data-loss-risk security" || exit 2; }
 
-# Reading stdin has to be asked for with --body -. Agents run with stdin attached
-# to something that is not a terminal and never closes, so an implicit read hangs
-# forever -- worse than any error, because nothing reports it.
+# stdin is read only with --body -, because an implicit read can hang an agent forever.
 if [ "$BODY" = "-" ]; then BODY=$(cat); fi
 
-# A question with no context is a question nobody can answer.
 if [ "$KIND" = question ] && [ -z "$BODY" ]; then
   echo "file-issue: a question needs a body — say what you were doing, what you" >&2
   echo "            need decided, and what you will do with each answer." >&2
@@ -172,11 +131,7 @@ for _extra in ${PRIORITY:+priority-$PRIORITY} ${URGENCY:+urgency-$URGENCY} \
               ${SIZE:+size-$SIZE} ${SEVERITY:+$SEVERITY} ${AREA:+area-$AREA} ; do
   set -- "$@" --label "$_extra"
 done
-# A question filed here would be free text landing in the same needs-human
-# inbox that ask-async fills with a shaped, tick-boxable one. Two doors into one
-# inbox, and only one of them has a shape -- so this one is closed. Issue #84 in
-# a sibling repo is what the open door produces: one question under 400 words of
-# arithmetic, with the deciding fact in paragraph four.
+# Free-text questions are refused, so every question in the inbox has the ask-async shape.
 if [ "$KIND" = question ] && [ "${CLAUDE_ISSUE_REFILE:-}" != "1" ]; then
   {
     printf 'file-issue: questions go through ask-async, which requires a shape.\n\n'
@@ -191,8 +146,6 @@ if [ "$KIND" = question ] && [ "${CLAUDE_ISSUE_REFILE:-}" != "1" ]; then
   exit 2
 fi
 
-# Tasks are free text, but not unlimited: the same body that is unreadable in a
-# PR description is unreadable in an issue.
 if [ -n "$BODY" ]; then
   _bf="${TMPDIR:-/tmp}/file-issue-body.$$"
   printf '%s\n' "$BODY" > "$_bf"
@@ -200,17 +153,11 @@ if [ -n "$BODY" ]; then
   rm -f "$_bf"
 fi
 
-# Marked even when empty: a bare agent-filed issue should still say so.
 BODY=$(agent_prefix "$BODY")
 set -- "$@" --body "$BODY"
 [ -n "$REPO" ] && set -- "$@" --repo "$REPO"
 
 if [ "$DRY" -eq 1 ]; then
-  # The body is multi-line once marked, and quoting it inline makes one argument
-  # look like three. Since dry-run exists to be read before posting, show the
-  # flags on one line and the body verbatim underneath.
-  # The backend name comes from the provider: a dry run that prints a gh
-  # command line is wrong the moment the backend is not GitHub.
   printf '%s: would create' "$(provider_name)"
   skip=0
   for a in "$@"; do
@@ -222,14 +169,9 @@ if [ "$DRY" -eq 1 ]; then
   exit 0
 fi
 
-# Disk first, always. gh can be absent, the network down, the token expired, or
-# the session can die between here and GitHub -- each of those loses the item
-# silently, which is the one failure this command exists to prevent.
+# Disk first, so the item survives if filing fails or the session ends.
 NOTE=$(persist_question "$KIND" "$TITLE" "$BODY" || true)
-# Record the axes on the note as well as on the issue. `questions sync` replays
-# a note that never reached the tracker, and without these the replayed issue
-# would arrive unranked -- the exact decay this requirement exists to stop,
-# reintroduced through the durability path.
+# Keep the axes on the note, so a replay by `questions sync` is still ranked.
 if [ -n "$NOTE" ]; then
   [ -n "$PRIORITY" ] && set_field "$NOTE" priority "$PRIORITY"
   [ -n "$URGENCY" ]  && set_field "$NOTE" urgency  "$URGENCY"
@@ -251,13 +193,9 @@ provider_available || fallback "$(provider_name) is not available"
 
 LABELS="$LABEL ${PRIORITY:+priority-$PRIORITY} ${URGENCY:+urgency-$URGENCY} ${SIZE:+size-$SIZE} ${SEVERITY:+$SEVERITY} ${AREA:+area-$AREA} ${AGENT_LABEL} ${HUMAN_LABEL}"
 
-# Create every label the issue needs, not just the kind. Issue creation FAILS on
-# a label the repo does not have, so requiring the axes without creating them
-# would refuse every first filing in a fresh repo. Harmless when they exist.
+# Issue creation fails on a label the repo lacks, so create them all.
 for _l in $LABELS; do provider_ensure_label "$_l" "$REPO"; done
 
-# The provider prints the issue URL on success; keep it so the note can point at
-# it and stop being the only copy.
 # shellcheck disable=SC2086
 URL=$(printf '%s' "$BODY" | provider_create_issue "$REPO" "$TITLE" $LABELS) || {
   [ -n "${PROVIDER_ERR:-}" ] && printf '%s\n' "$PROVIDER_ERR" | sed 's/^/  /' >&2

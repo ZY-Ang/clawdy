@@ -1,31 +1,16 @@
 #!/bin/sh
-# Bind an issue to the branch working it, and open the pull request now.
-#
+# Claim an issue: add `claimed`, push a branch for it, and open a draft pull request.
 #   backlog-claim 42                       # branch name from the title
 #   backlog-claim 42 --branch claude/foo
 #   backlog-claim 42 --base main --repo o/n
 #   backlog-claim 42 --force               # a size-l issue, claimed anyway
 #   backlog-claim 42 --agent worker-2      # claim as that agent, not $PM_AGENT
 #   backlog-claim 42 --dry-run             # say what would happen, touch nothing
-#
-# Three things happen together, and the middle one is the point: the issue gets
-# `claimed`, a branch is created, and a DRAFT PULL REQUEST IS OPENED IMMEDIATELY
-# rather than when the work is finished.
-#
-# With a pull request open from the first commit, a review finding becomes a
-# thread GitHub tracks and resolves. Without one it becomes a top-level issue
-# competing with real work for queue position -- which is how 45 of 117 open
-# issues on one measured backlog came to be findings against unmerged branches.
-#
+# The PR opens before the work, so review findings become PR threads instead of new issues.
+# Env:  PM_REPO, PM_AGENT
+#       BACKLOG_ISSUE_JSON  file holding one provider-shaped issue, instead of asking
+#       BACKLOG_NOW         fixed epoch for the recorded claim time
 # Exit: 0 claimed (or already claimed) · 1 refused · 2 usage, or could not tell.
-#
-# Idempotent by construction. Claiming twice creates neither a second branch nor
-# a second comment: an existing claim is reported and exits 0, because a loop
-# that re-reads its own queue will re-claim, and failing there would be noise.
-#
-# Seams:
-#   BACKLOG_ISSUE_JSON   one issue, provider-shaped, instead of asking
-#   BACKLOG_NOW          a fixed epoch, so the recorded claim time is pinned
 
 set -eu
 
@@ -37,7 +22,7 @@ pm_load_provider || exit 2
 . "$HERE/../lib/agent-scope.sh"
 . "$HERE/../lib/persist.sh"
 
-usage() { sed -n '2,16p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,13p' "$0"; exit "${1:-0}"; }
 
 say_backend() {
   [ -n "${PROVIDER_ERR:-}" ] || return 0
@@ -66,7 +51,6 @@ case "$NUM" in ''|*[!0-9]*) echo "backlog-claim: '$NUM' is not an issue number" 
 command -v jq >/dev/null || { echo "backlog-claim: jq is not installed" >&2; exit 2; }
 command -v git >/dev/null || { echo "backlog-claim: git is not installed" >&2; exit 2; }
 
-# --- the issue ---------------------------------------------------------------
 if [ -n "${BACKLOG_ISSUE_JSON:-}" ]; then
   ISSUE=$(cat "$BACKLOG_ISSUE_JSON") || { echo "backlog-claim: cannot read $BACKLOG_ISSUE_JSON" >&2; exit 2; }
 else
@@ -75,10 +59,7 @@ else
 fi
 [ -n "$ISSUE" ] || { echo "backlog-claim: no data for issue $NUM -- refusing to guess" >&2; exit 2; }
 
-# Validate once, here, rather than letting jq's exit code leak out through
-# set -e. Unparseable input exited 5 with a jq parse error on stderr, which is
-# neither this tool's contract nor a message anyone can act on. "Could not tell"
-# is 2, always -- the same rule pr-watch holds.
+# Validate here so bad input exits 2 instead of jq's own status.
 printf '%s' "$ISSUE" | jq -e . >/dev/null 2>&1 || {
   echo "backlog-claim: issue $NUM did not come back as JSON -- refusing to guess" >&2; exit 2; }
 
@@ -95,7 +76,6 @@ if agent_auto_unresolved; then
   echo "               Set PM_AGENT explicitly if the lane matters here." >&2
 fi
 
-# --- the refusals, before anything is written --------------------------------
 case "$STATE" in
   OPEN) ;;
   *) echo "backlog-claim: issue $NUM is $STATE. Closed work does not need a branch." >&2; exit 1 ;;
@@ -119,8 +99,7 @@ if has_label needs-human; then
   exit 1
 fi
 
-# Here rather than only in the queue: a filter is routed around by claiming the
-# number directly, and the `claimed` label then makes the grab look legitimate.
+# Checked here too, because claiming a number directly bypasses the queue filter.
 # shellcheck disable=SC2086
 if ! agent_may_claim $LABELS; then
   echo "backlog-claim: issue $NUM belongs to agent '$(agent_owner $LABELS)', and this is '$(agent_name)'." >&2
@@ -134,21 +113,11 @@ case "$BRANCH" in
   *' '*|*'..'*|*'~'*|*'^'*|*':'*) echo "backlog-claim: '$BRANCH' is not a usable branch name" >&2; exit 2 ;;
 esac
 
-# --repo routed every TRACKER call and nothing routed the CODE: the push below
-# is `git push -u origin`, so the branch went to the cwd's origin while the
-# draft PR was filed against --repo. Two repositories in one command, and the
-# PR then names a --head that does not exist in the one it was filed against.
-#
-# This is not a routing problem to solve with another flag. backlog-claim needs
-# a local checkout to push from, so a --repo naming a DIFFERENT repository is a
-# contradiction. Refuse, before writing anything anywhere.
+# The push goes to this checkout's origin, so --repo must name that same repository.
 if [ -n "$REPO" ]; then
   _url=$(git config --get remote.origin.url 2>/dev/null || true)
-  # owner/name from either spelling, keeping any subgroup path:
-  #   https://host/group/sub/proj.git   git@host:group/sub/proj.git
   _here=$(printf '%s' "$_url" \
     | sed -e 's|\.git$||' -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]*/||' -e 's|^.*:||')
-  # Match the trailing path parts only: a sub-path install puts more in front.
   case "/$_here" in */"$REPO") _here_ok=1 ;; *) _here_ok=0 ;; esac
   if [ -n "$_here" ] && [ "$_here_ok" -eq 0 ]; then
     echo "backlog-claim: --repo is '$REPO' but this checkout pushes to '$_here'" >&2
@@ -165,10 +134,6 @@ fi
 NOW=${BACKLOG_NOW:-$(date -u +%s)}
 STAMP=$(date -u -d "@$NOW" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$NOW" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$NOW")
 
-# --- dry run, before anything is asked of the backend ------------------------
-# Inert means inert. A read-only call is still a call, and a --dry-run that
-# reaches the network cannot be used to check what a command would do while the
-# backend is down -- which is when it is most wanted.
 if [ "$DRY" -eq 1 ]; then
   if has_label claimed; then
     echo "would do nothing: #$NUM is already claimed"
@@ -181,12 +146,7 @@ if [ "$DRY" -eq 1 ]; then
   exit 0
 fi
 
-# --- already claimed? --------------------------------------------------------
-# Reported, not refused. A loop re-reading its queue will re-claim, and treating
-# that as an error trains it to ignore the exit code.
-# "Could not ask" is not "no PR": reading it as one opens a second PR for a
-# branch that already has one, which the backend refuses with an error that
-# then blames the create.
+# A failed lookup is not "no PR", which would open a duplicate.
 # Provider calls write to a temp file, not $( ): a subshell drops PROVIDER_ERR.
 OUT=$(mktemp) || { echo "backlog-claim: could not create a temp file" >&2; exit 2; }
 trap 'rm -f "$OUT"' EXIT
@@ -194,8 +154,6 @@ provider_find_pr "$BRANCH" "$REPO" >"$OUT" 2>/dev/null || {
   echo "backlog-claim: could not ask $(provider_name) whether $BRANCH already has a pull request" >&2
   say_backend; exit 2; }
 EXISTING_PR=$(cat "$OUT")
-# The glyph is the backend's: #n on GitHub, !n on GitLab, where #n would read
-# as an issue reference pointing somewhere wrong.
 PR_MARK=$(provider_pr_ref_mark)
 
 if has_label claimed; then
@@ -203,19 +161,11 @@ if has_label claimed; then
   exit 0
 fi
 
-# --- do it, PR first ---------------------------------------------------------
-# Order matters. The branch and the pull request are what make findings
-# reviewable; the label is bookkeeping. If the label lands and the PR does not,
-# the queue hides an issue that nothing is actually working.
-# A branch with no commits cannot carry a pull request, so the claim itself is
-# the first commit. It also leaves the binding in git history, where it survives
-# the issue being edited. No closing keyword here: a commit cannot be edited
-# when the issue turns out to span several PRs; the PR body can.
-# Built with commit-tree and pushed by sha, so the caller's checkout is never switched.
+# PR first, on an empty claim commit, so `claimed` never hides an issue without a PR.
+# No closing keyword in the commit, since it cannot be edited later.
 if [ -z "$EXISTING_PR" ]; then
   git fetch -q origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" 2>/dev/null || {
     echo "backlog-claim: could not fetch $BASE from origin" >&2; exit 2; }
-  # Parent: the branch on the remote (a re-run), else a local branch of that name, else the base.
   if git fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null; then
     PARENT=refs/remotes/origin/$BRANCH
   elif git show-ref --verify --quiet "refs/heads/$BRANCH"; then
@@ -230,7 +180,6 @@ if [ -z "$EXISTING_PR" ]; then
 
   git push -q origin "$SHA:refs/heads/$BRANCH" 2>/dev/null || {
     echo "backlog-claim: could not push $BRANCH" >&2; exit 2; }
-  # A local branch the claim was built on follows it, so its next push fast-forwards.
   if [ "$(git rev-parse -q --verify "refs/heads/$BRANCH" || true)" = "$PARENT_SHA" ]; then
     git update-ref "refs/heads/$BRANCH" "$SHA" "$PARENT_SHA"
   fi
@@ -253,10 +202,6 @@ provider_comment "$NUM" "$(agent_prefix "Claimed -> \`$BRANCH\` (from \`$BASE\`)
 
 $PR_URL")" "$REPO" || echo "backlog-claim: claimed, but the comment did not post" >&2
 
-# `claimed` is written by this tool and never by hand, and a label the repo
-# does not have cannot be added -- the first claim in a fresh repo failed after
-# the branch and PR already existed (#64). Ensure it, like file-issue ensures
-# its own labels.
 provider_ensure_label claimed "$REPO"
 
 provider_label "$NUM" claimed add "$REPO" || {

@@ -1,26 +1,7 @@
 #!/bin/sh
-# Stop hook: refuse a turn that claims a state word without reading the state.
-#
-# The vocabulary: done, verified, applied, deployed, recreated. Each describes
-# something observed, not something believed, so the sentence carrying it needs
-# the check in the same turn. A mechanism is not evidence either -- the deploy
-# that "recreates it" three times ran code nobody had read.
-#
-# WHAT THIS ENFORCES, AND WHAT IT CANNOT. A Stop hook reads the turn's text and
-# its tool calls. It cannot tell whether a good check was run against the right
-# thing. It CAN see the floor: a claim of observed state with NO tool call in
-# the turn cannot have been observed at all. That is the shape this blocks --
-# the confident sentence written from memory. Deciding whether a claimed
-# verification was real remains the reader's job; the vocabulary keeps that
-# honest by naming what counts.
-#
-# Zero tool calls is deliberately the whole exemption. A turn that read
-# /version, a job log, a process start time has a tool call and passes; the
-# check's quality is not this hook's to grade, and a stricter rule would fire
-# on correct output -- the failure mode that gets guards switched off.
-#
-# Escape: CLAUDE_ALLOW_ASKING=1, shared with the sibling hooks -- one switch for
-# "this turn is deliberately about the guards".
+# Stop hook: block a turn that claims an observed state (verified, deployed, done) with no tool call in it.
+# It cannot judge whether a check was the right one, so any tool call passes.
+# Exit 2 blocks and sends stderr to the model; exit 0 allows. Env: CLAUDE_ALLOW_ASKING=1 disables.
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$HERE/../lib/explain.sh"
@@ -50,14 +31,11 @@ LAST=$(printf '%s\n' "$TURN" | jq -rs '
 
 TAIL=$(printf '%s' "$LAST" | grep -v '^[[:space:]]*$' | tail -10 | tr 'A-Z' 'a-z')
 
-# The vocabulary words, as claims about state. "done" only in its completed
-# shapes -- "well done" and "done when" are not claims about this work.
+# "done" only counts after is/are/now, so "well done" passes.
 CLAIM=$(printf '%s' "$TAIL" | grep -oE "(^|[^a-z])(verified|deployed|applied|recreated)([^a-z]|$)|(is|are|now) (all )?done([^a-z]|$)" | head -1 | sed 's/^[^a-z]*//; s/[^a-z]*$//')
 [ -n "$CLAIM" ] || exit 0
 
-# The floor: any tool call in this turn. Read from the transcript, never from
-# the message -- "verified against the live object" is an attestation, and the
-# transcript is what knows.
+# Read from the transcript, because the message's own claim proves nothing.
 TOOLS=$(printf '%s\n' "$TURN" | jq -rs '
   [ .[]
     | select(.type == "assistant")

@@ -1,34 +1,16 @@
 #!/bin/sh
-# Execute one tick of a durable loop, and notice when ticks were missed.
+# Run one tick of a durable loop by resuming its conversation from disk, noting missed ticks.
 #
-#   loop-run <name>            # run one tick now (this is what the scheduler calls)
+#   loop-run <name>            # run one tick now (what the scheduler calls)
 #   loop-run <name> --dry-run  # print the command, run nothing
 #
-# Why this exists: /loop schedules through CronCreate, whose own documentation
-# says "jobs live only in this Claude session -- nothing is written to disk, and
-# the job is gone when Claude exits", that its `durable` flag "has no effect",
-# and that jobs "only fire while the REPL is idle". So a /loop cannot outlive the
-# session, and an unattended overnight loop is exactly the case it cannot serve.
-#
-# The fix is not to poke a live session -- that inherits the same fragility, since
-# a poke to a session that has exited does nothing. Instead each tick resumes the
-# conversation from its transcript on disk with `claude -p --resume`, so the loop
-# does not need a resident process at all.
-#
-# Config lives in $LOOP_HOME/<name>.conf, written by loop-ctl:
-#   SESSION_ID=<uuid>     the conversation this loop owns, never opened interactively
-#   INTERVAL=600          seconds between ticks, for gap detection
-#   PROMPT=<text>         what to run each tick
-#
-# Exit codes: 0 tick ran · 1 tick failed · 2 misconfigured · 3 another tick holds
-# the lock (not an error -- the previous tick simply overran).
+# Config is $CLAWDY_LOOP_HOME/<name>.conf, written by loop-ctl.
+# Exit codes: 0 tick ran, 1 tick failed, 2 misconfigured, 3 another tick holds the lock.
 
 set -eu
 
 LOOP_HOME=${CLAWDY_LOOP_HOME:-$HOME/.claude/clawdy-loop}
-# Resolved AFTER the conf is sourced: an explicit env var still wins, but the
-# path pinned at install beats a bare `claude` off PATH, so every caller runs
-# the binary the scheduler will.
+# Applied after sourcing the conf: the env var beats the pinned path, which beats PATH.
 CLAUDE_BIN_ENV=${CLAWDY_LOOP_CLAUDE:-}
 
 NAME=""; DRY=0
@@ -53,13 +35,7 @@ LOCK=$LOOP_HOME/$NAME.lock
 [ -n "${SESSION_ID:-}" ] || { echo "loop-run: $CONF has no SESSION_ID" >&2; exit 2; }
 [ -n "${PROMPT:-}" ]    || { echo "loop-run: $CONF has no PROMPT" >&2; exit 2; }
 
-# The tick runs where the loop was installed, whoever invoked it. Without this
-# the cwd was the caller's -- so `loop-ctl doctor` proved the loop from the
-# operator's shell while the scheduler ran it somewhere else entirely.
-#
-# A missing workdir is fatal rather than a fallback to $PWD: running the tick in
-# the wrong project is the failure this exists to prevent, and doing it quietly
-# is how it went unnoticed.
+# Run where the loop was installed, and fail rather than run in the wrong project.
 CLAUDE_BIN=${CLAUDE_BIN_ENV:-${CLAUDE_BIN:-claude}}
 
 if [ -n "${WORKDIR:-}" ]; then
@@ -68,18 +44,12 @@ if [ -n "${WORKDIR:-}" ]; then
 fi
 INTERVAL=${INTERVAL:-600}
 
-# Test seam: pinning the clock makes the gap boundary exact. Without it the
-# test samples date, loop-run samples it again, and a second landing between
-# the two flips 'exactly two intervals' into 'one missed tick'.
+# Test seam: a pinned clock makes the gap boundary exact.
 now=${LOOP_RUN_NOW:-$(date +%s)}
 stamp() { date -u +'%Y-%m-%dT%H:%M:%SZ'; }
 say() { printf '%s %s\n' "$(stamp)" "$1" >> "$LOG"; }
 
-# --- how long since the last tick? -------------------------------------------
-# This is the whole point. A loop that stops looks, from the inside, exactly like
-# a loop between ticks. Recording each tick is what makes the difference visible
-# -- and it must be the tick that is recorded, never a downstream artefact like a
-# merge, which measures when a human was awake rather than whether the loop ran.
+# Record the tick itself, so a stopped loop can be told from one between ticks.
 last=0; count=0
 if [ -f "$STATE" ]; then
   read -r last count < "$STATE" 2>/dev/null || true
@@ -98,9 +68,7 @@ human_gap() {
   if [ "$h" -gt 0 ]; then printf '%dh %dm' "$h" "$m"; else printf '%dm' "$m"; fi
 }
 
-# A missed tick is told to the agent, not just written to a log nobody reads.
-# The agent is the only party that can act on it -- by re-checking what changed
-# while it was not running, rather than carrying on as if no time had passed.
+# Tell the agent about missed ticks, so it re-reads state instead of trusting memory.
 FULL_PROMPT=$PROMPT
 if [ "$missed" -gt 0 ]; then
   FULL_PROMPT="[loop-run] The previous tick was $(human_gap "$gap") ago; the interval is $((INTERVAL / 60))m, so roughly $missed tick(s) did not fire. The scheduler was asleep, suspended or stopped. Treat the world as having moved on: re-read state from disk and the API rather than from memory of the last tick.
@@ -123,10 +91,7 @@ fi
 
 mkdir -p "$LOOP_HOME"
 
-# --- one tick at a time ------------------------------------------------------
-# A tick that overruns its interval must not be joined by the next one; two
-# processes appending to one transcript is how the conversation gets corrupted.
-# mkdir is the atomic primitive available everywhere -- flock is not on macOS.
+# mkdir is the lock because macOS lacks flock; overlapping ticks would corrupt the transcript.
 if ! mkdir "$LOCK" 2>/dev/null; then
   # A lock older than four intervals is a crashed tick, not a running one.
   if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +$(( INTERVAL * 4 / 60 )) 2>/dev/null)" ]; then
@@ -141,10 +106,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT INT TERM
 
-# --- run it ------------------------------------------------------------------
-# First tick creates the conversation; later ticks resume it, which is what
-# carries context across a machine restart. --resume on a session that does not
-# exist yet fails, so the two cases are distinguished by the state file.
+# --resume fails on a session that does not exist yet, so the first tick bootstraps it.
 if [ "$last" -eq 0 ]; then
   say "tick #$count starting (first tick, bootstrapping session $SESSION_ID)"
 else
@@ -162,9 +124,7 @@ rc=0
 "$CLAUDE_BIN" -p "$@" "$FULL_PROMPT" >> "$LOG" 2>&1 || rc=$?
 ended=$(date +%s)
 
-# The stamp is written whatever happened. A tick that ran and failed is still a
-# tick that ran, and conflating the two would hide a scheduler outage behind a
-# string of application errors.
+# Stamp even a failed tick, so app errors do not look like a scheduler outage.
 printf '%s %s\n' "$now" "$count" > "$STATE"
 
 if [ "$rc" -eq 0 ]; then

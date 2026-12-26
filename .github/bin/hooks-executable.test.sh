@@ -1,5 +1,5 @@
 #!/bin/sh
-# The guard must FAIL on the shape that shipped, or it is decoration.
+# Tests that hooks-executable fails on a non-executable or missing hook.
 #
 #   sh .github/bin/hooks-executable.test.sh
 set -u
@@ -24,7 +24,6 @@ cp "$GUARD" "$TMP/.github/bin/hooks-executable"
 
 run() { ( cd "$TMP" && sh .github/bin/hooks-executable 2>&1 ); }
 
-# git add records 100644 for a file with no exec bit -- exactly what shipped.
 if ( cd "$TMP" && sh .github/bin/hooks-executable >/dev/null 2>&1 )
 then bad "a 100644 hook is rejected" "$(run)"
 else ok "a 100644 hook is rejected"; fi
@@ -42,16 +41,12 @@ esac
 if ( cd "$TMP" && sh .github/bin/hooks-executable >/dev/null 2>&1 )
 then ok "a 100755 hook passes"; else bad "a 100755 hook passes" "$(run)"; fi
 
-# A hooks.json naming a file nobody committed is the other way to ship a guard
-# that never fires.
 ( cd "$TMP" && printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/absent"}]}]}}\n' \
     > plugins/demo/hooks/hooks.json ) >/dev/null 2>&1
 if ( cd "$TMP" && sh .github/bin/hooks-executable >/dev/null 2>&1 )
 then bad "a hook named but not present is rejected"; else ok "a hook named but not present is rejected"; fi
 
-# AND the real repo, here rather than in the workflow: CI already runs every
-# .github/bin/*.test.sh, so the guard is enforced without a workflow change --
-# which this token cannot make anyway.
+# Checking the real repo here enforces the guard in CI without a workflow change.
 if ( cd "$HERE/../.." && sh .github/bin/hooks-executable >/dev/null 2>&1 )
 then ok "this repo's own hooks are all executable"
 else bad "this repo's own hooks are all executable" \
