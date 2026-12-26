@@ -1,16 +1,10 @@
 #!/bin/sh
-# What can actually keep a loop running here?
+# Report what can keep a loop running on this machine, checking that a scheduler actually fires.
 #
 #   loop-env            # report, and recommend
 #   loop-env --quiet    # just the recommendation keyword
 #
-# Run this BEFORE choosing a heartbeat. The right mechanism is decided by the
-# environment, not by preference, and environments differ more than they look:
-# a Docker container and a laptop both "have cron" right up until you check
-# whether anything is running to fire it.
-#
-# Exit codes: 0 a durable option exists · 1 nothing durable here (say so, do not
-# pretend a /loop will survive).
+# Exit codes: 0 a durable option exists, 1 nothing durable here, 2 unknown option.
 
 set -u
 
@@ -18,7 +12,7 @@ QUIET=0
 for a in "$@"; do
   case "$a" in
     --quiet|-q) QUIET=1 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "loop-env: unknown option $a" >&2; exit 2 ;;
   esac
 done
@@ -28,7 +22,6 @@ say()  { [ "$QUIET" -eq 1 ] || printf '%s\n' "$1"; }
 
 OS=$(uname -s 2>/dev/null || echo unknown)
 
-# --- containerised? ----------------------------------------------------------
 CONTAINER=no
 [ -f /.dockerenv ] && CONTAINER=docker
 [ -f /run/.containerenv ] && CONTAINER=podman
@@ -36,10 +29,7 @@ if [ "$CONTAINER" = no ] && [ -r /proc/1/cgroup ]; then
   grep -qE 'docker|containerd|kubepods|lxc' /proc/1/cgroup 2>/dev/null && CONTAINER=container
 fi
 
-# Test seam. pid 1 is the one input a PATH sandbox cannot fake, and the case it
-# decides -- systemctl present, pid 1 something other than systemd -- is exactly
-# the one worth having. It passed on a container host and failed the first time
-# CI ran it on a systemd VM, which is the wrong order to learn that in.
+# Test seam: LOOP_ENV_INIT fakes pid 1, which a PATH sandbox cannot.
 if [ "${LOOP_ENV_INIT+set}" = set ]; then
   INIT=$LOOP_ENV_INIT
 else
@@ -47,10 +37,7 @@ else
   [ -r /proc/1/comm ] && INIT=$(cat /proc/1/comm 2>/dev/null)
 fi
 
-# --- schedulers, checked for actually working, not merely installed ---------
-# The distinction matters and is the whole reason this script exists. A crontab
-# binary with no daemon behind it accepts your job and never runs it, which is
-# the same silent failure as a /loop that stops -- just with more setup.
+# A crontab with no daemon accepts jobs and never runs them, so check the daemon.
 LAUNCHD=no; CRON=no; CRON_WHY=""; SYSTEMD=no
 
 if have launchctl; then LAUNCHD=yes; fi
@@ -70,10 +57,7 @@ fi
 if have systemctl && [ "$INIT" = systemd ]; then SYSTEMD=yes
 elif have systemctl; then SYSTEMD=no; fi
 
-# --- is this session reachable from outside? --------------------------------
-# Only the agent can answer this, via get_session on the claude-code-remote MCP
-# server, so the script reports what it can see and names the check rather than
-# guessing. environment_kind tells you which of three worlds you are in.
+# Only the agent can tell, via get_session on the claude-code-remote MCP server.
 MCP_HINT=unknown
 [ -n "${CLAUDE_CODE_REMOTE:-}" ] && MCP_HINT=likely
 
@@ -87,9 +71,7 @@ if [ "$QUIET" -eq 0 ]; then
   printf '\n'
 fi
 
-# --- recommend ---------------------------------------------------------------
-# Ordered by what each survives, not by convenience. A server-side schedule
-# outlives the machine; a local one only outlives the session.
+# Ordered by what each option survives.
 if [ "$LAUNCHD" = yes ] || [ "$CRON" = yes ] || [ "$SYSTEMD" = yes ]; then
   [ "$QUIET" -eq 1 ] && { echo local-scheduler; exit 0; }
   say 'A local scheduler is available:'

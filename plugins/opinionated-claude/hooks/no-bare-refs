@@ -1,87 +1,9 @@
 #!/bin/sh
-# Stop hook: refuse to end a turn that cites work by bare number.
-#
-#   "Filed #64 and #65."                       blocked -- which repo? no link
-#   "Filed https://github.com/o/r/issues/64."  allowed
-#
-# A reader with overloaded context cannot tell what repository a bare #55
-# belongs to, and cannot click it. The URL is the reference; the number is not.
-#
-# EXCEPTION: a terminal that renders #N and !N as clickable links does not need
-# the URL. This hook cannot see the terminal, so the user records that fact
-# once, and the hook stands down:
-#
-#   CLAUDE_REFERENCE_LINKS=1
-#
-# Stripped before matching:
-#
-#   [text](url)     a markdown link already carries its URL; its text is not a
-#                   bare citation
-#   `code`          quoting a reference is not citing one -- inline and fenced.
-#                   PAIRS ONLY. There used to be a second pass, s/`[^`]*//g,
-#                   for an unbalanced leftover; it consumed the stray tick AND
-#                   everything after it to end of line, so one typo hid every
-#                   ref that followed. Stripping pairs alone leaves the stray
-#                   tick as ordinary text, which is what it is.
-#   scheme://...    a ref already written as a URL is not a bare one, and a URL
-#                   path is shaped exactly like a project path (see below).
-#                   ANY scheme, not just http -- ftp:// and git+ssh:// carry the
-#                   same path shape, and would otherwise be read as project refs.
-#
-#                   The strip STOPS at ,;()<>"* -- a URL is routinely followed
-#                   by punctuation and then a real ref, and eating to the next
-#                   space swallowed it. "…/pull/12,#64" must still block #64.
-#                   A "#" with no separator before it is a fragment and goes
-#                   with the URL; one after punctuation is a citation.
-#
-# Fences are stripped only when they pair up. An odd fence is a typo, and
-# treating everything after it as code is how one stray backtick-triple hid
-# real refs from the first version: the whole tail was swallowed and the guard
-# passed silently. With an odd count nothing is stripped -- blocking a ref
-# inside a malformed fence is the lesser evil than hiding the ones outside it.
-#
-# PATH-PREFIXED REFS. Where a project is identified by a path rather than a flat
-# owner/repo, `group/subgroup/project!123` is the ordinary way to cite a merge
-# request -- and it is just as unclickable as `#64`. The word-glue carve-out hid
-# it: the character before the marker is a letter, so the class never fired.
-#
-# A slash in the prefix is what separates the two cases. `PR#63` has none;
-# a project path always has at least one. Subgroups nest arbitrarily, so the
-# prefix is one-or-more segments, not a fixed depth.
-#
-# That pattern also fits a URL path, which is why bare URLs are stripped first.
-#
-# KNOWN LIMITS, deliberately:
-#
-# - "we're #1", "step #2", hex "#111" are blocked. Any bare #N could be a
-#   reference, and the cost of reading a citation as prose is higher than a
-#   one-word rewrite.
-# - "# 42" (space between marker and digits) is not matched.
-# - `project#123` -- a single segment, no slash -- is not matched. It is
-#   lexically identical to `PR#63`, and no rule fires on one without the other.
-#   This is true of `#` ONLY: `sqlgate!406` IS matched, because "!" glued to
-#   digits after a word is not something English writes, so there is no
-#   word-glue case to protect on that marker.
-# - a scheme-less URL ("example.com/docs/page#123") reads as a project path and
-#   is matched. Writing the scheme is the fix, and is what the guard wants anyway.
-# - a URL whose PATH contains a comma or a bracket stops the strip early, and the
-#   remnant is path-shaped: ".../@1,2/x#4" is matched. The comma cannot be both a
-#   URL character and a citation separator, and "…/pull/12,#64" losing its ref is
-#   the worse failure -- a false positive costs a rewrite, a false negative is the
-#   guard going quiet.
-# - a separator outside the stop class still eats the ref after it: "…/b--#64" is
-#   NOT matched. "-" cannot join the class; it is in almost every URL path.
-# - "project/#123" IS matched: the slash makes it path-shaped. Only the
-#   slash-less "project#123" is exempt.
-# - the word-glue carve-out assumes a space-delimited script: in a script that
-#   runs words together (CJK), "见#64" is still matched. That reads as
-#   blocking a citation, which is the guard working.
-#
-# Escape: CLAUDE_ALLOW_ASKING=1, shared with the sibling hooks -- one switch for
-# "this turn is deliberately about the guards", not two to remember.
-#
-# Exit 2 blocks the turn and returns stderr to the model, which then rewrites
-# the message with URLs.
+# Stop hook: block a turn that cites work by bare number (#64, group/project!12), which readers cannot click.
+# Exit 2 blocks and sends stderr to the model; exit 0 allows.
+# Env: CLAUDE_REFERENCE_LINKS=1 (terminal links #N) or CLAUDE_ALLOW_ASKING=1 disables.
+# Ignored: markdown links, paired backticks, paired fences and scheme:// URLs.
+# Known limits: single-segment "project#123" is exempt, and any bare #N is blocked.
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$HERE/../lib/explain.sh"
@@ -110,11 +32,8 @@ LAST=$(printf '%s\n' "$TURN" | jq -rs '
 ' 2>/dev/null) || exit 0
 [ -n "$LAST" ] || exit 0
 
-# Fences first: the inline-backtick sed below would eat a fence marker's third
-# backtick and leave awk nothing to pair on. Then markdown links -- [text](url)
-# already carries the URL -- then inline code: balanced pairs, then any
-# unbalanced leftover (one backtick is a typo; it must not turn a quoted ref
-# into a block).
+# Fences go first, or the inline-code sed would break the markers; an odd fence count strips nothing.
+# The URL strip stops at punctuation so that a ref right after a URL is still seen.
 TEXT=$(printf '%s' "$LAST" \
   | awk '
       { sub(/^[[:space:]]+/, ""); line[NR] = $0; fence[NR] = /^```/ ? 1 : 0; n += fence[NR] }
@@ -130,16 +49,7 @@ TEXT=$(printf '%s' "$LAST" \
   | sed 's/`[^`]*`//g' \
   | sed 's|[A-Za-z][A-Za-z0-9+.-]*://[^[:space:],;()<>"*]*||g')
 
-# ONE SCAN, classifying each marker by what precedes it. Two independent
-# grep -o passes could not see each other: a pathed ref was reported AND the
-# bare ref inside it was reported again ("!1 -/-!1"), while a second marker
-# inside a path was dropped entirely, because grep -o does not produce
-# overlapping matches and the first match consumed the text the second needed.
-#
-#   preceded by a path (anything containing "/")  -> the whole path ref
-#   preceded by a plain word, no slash            -> glued, exempt (PR#63)
-#   preceded by "#" or "!"                        -> ## heading, !!, exempt
-#   anything else                                 -> a bare ref
+# One scan classifies each marker by what precedes it, so overlapping path and bare refs are not lost or doubled.
 REFS=$(printf '%s' "$TEXT" | awk '
   {
     line = $0
@@ -149,17 +59,10 @@ REFS=$(printf '%s' "$TEXT" | awk '
       pre = substr(line, 1, s - 1)
       rest = substr(line, s + l)
       if (pre ~ /[\/A-Za-z0-9._-]$/) {
-        # A slash anywhere in the trailing run makes it a project path. The
-        # leading segment may be empty so that the SECOND ref in "a#1/b#2" is
-        # still reported rather than silently dropped.
+        # The leading segment may be empty, so the second ref in "a#1/b#2" is still reported.
         if (match(pre, /[A-Za-z0-9._-]*(\/[A-Za-z0-9._-]*)+$/))
           print substr(pre, RSTART, RLENGTH) m
-        # A SLASH-LESS prefix, but only before "!". The collision that forced
-        # the slash rule is "#" alone -- PR#63, step#2, a hex colour -- and it
-        # has no counterpart on "!", because English does not glue "!" to bare
-        # digits after a word. So sqlgate!406, the short form people actually
-        # type, fires; project#123 stays exempt, since nothing but per-repo
-        # knowledge of project names could tell it from PR#63.
+        # A slash-less prefix counts only before "!", because "PR#63" is not a ref but "name!406" is.
         else if (substr(m, 1, 1) == "!" && match(pre, /[A-Za-z0-9._-]+$/))
           print substr(pre, RSTART, RLENGTH) m
       } else if (pre !~ /[#!]$/) {

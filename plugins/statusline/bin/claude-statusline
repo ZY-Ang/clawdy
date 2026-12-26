@@ -1,27 +1,10 @@
 #!/bin/bash
-# Claude Code statusline: model, context use, tokens — and cost, but only where
-# cost is a real number.
+# Claude Code statusline: model, context use, tokens, and cost only where tokens are billed.
 #
-#   [Opus 4.5] 42% context | in:120.4k out:8.1k
 #   [bedrock-claude-opus-4-5] 42% context | in:120.4k out:8.1k | total: $1.23 | turn: +$0.0456
-#   [deepseek-v4-pro[1m]] 42% context | in:1.0M out:1.0M | total: $2.64 | turn: +$0.66
 #
-# Why cost is conditional: on a claude.ai subscription the dollar figure is an
-# estimate of what the tokens *would* have cost on the API. Nobody is billed it,
-# so showing it every turn trains you to react to a number that is not real.
-# On Bedrock and on DeepSeek you are billed per token, so the number means
-# something and the statusline is the right place for it.
-#
-# DeepSeek cost is computed from the token totals against the public rate
-# card: peak is 2x off-peak, weekday Beijing peak windows [9,12) and [14,18);
-# weekends are all off-peak. The table and its caveats live in SKILL.md.
-# All arithmetic is awk and the date formats are POSIX.
-#
-# Detection is deliberately narrow -- priced model ids only (Bedrock, DeepSeek
-# v4), or CLAUDE_CODE_USE_BEDROCK set. Anything unrecognised gets no cost,
-# because a false positive here is the failure worth avoiding.
-#
-# Install: see the plugin README, or run /statusline.
+# Cost shows only for Bedrock or DeepSeek v4 ids, or CLAUDE_CODE_USE_BEDROCK, so no unbilled figure appears.
+# DeepSeek is priced from the rate card in SKILL.md.
 #
 # Configuration, all optional:
 #   CLAUDE_STATUSLINE_CURRENCY   currency symbol to print         (default "$")
@@ -29,11 +12,7 @@
 #   CLAUDE_STATUSLINE_COST       "auto" (default) | "always" | "never"
 #   CLAUDE_STATUSLINE_DEEPSEEK_RATE  "auto" (default) | "peak" | "offpeak"
 #
-# For example, to bill yourself in another currency:
-#   export CLAUDE_STATUSLINE_CURRENCY='SGD '
-#   export CLAUDE_STATUSLINE_FX_RATE=1.27
-#
-# Requires: jq. Arithmetic uses awk, so bc is not needed.
+# Requires: jq.
 
 set -u
 export LC_ALL=C
@@ -51,7 +30,7 @@ COST_USD=$(jqr '.cost.total_cost_usd // 0')
 SESSION_ID=$(jqr '.session_id // "default"')
 TRANSCRIPT=$(jqr '.transcript_path // empty')
 
-# jq yields nothing at all on empty or non-JSON stdin, so // defaults never fire.
+# jq prints nothing on empty or non-JSON stdin, so its // defaults never fire.
 : "${MODEL:=Claude}" "${USED:=0}" "${IN:=0}" "${OUT:=0}" "${COST_USD:=0}" "${SESSION_ID:=default}"
 
 CURRENCY=${CLAUDE_STATUSLINE_CURRENCY:-$}
@@ -63,7 +42,6 @@ DEEPSEEK_RATE=${CLAUDE_STATUSLINE_DEEPSEEK_RATE:-auto}
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
-# --- should cost be shown? ---------------------------------------------------
 show_cost=0
 case "$COST_MODE" in
   always) show_cost=1 ;;
@@ -75,7 +53,6 @@ case "$COST_MODE" in
     ;;
 esac
 
-# --- humanise token counts ---------------------------------------------------
 human() {
   awk -v n="${1:-0}" 'BEGIN{
     if (n+0 >= 1000000) printf "%.1fM", n/1000000;
@@ -93,10 +70,8 @@ if [ "$show_cost" -eq 0 ]; then
   exit 0
 fi
 
-# --- DeepSeek cost, priced off the public rate card (table: SKILL.md) -------
-# Cache hits are not broken out of the totals, so input is priced at the
-# cache-miss rate: an upper bound. Unpriced ids get zero, never Claude
-# Code's Anthropic-priced estimate.
+# Cache hits are not in the totals, so input is priced as a cache miss, an upper bound.
+# Unpriced deepseek ids get zero, never Claude Code's Anthropic-priced estimate.
 case "$(lower "$MODEL_ID")" in deepseek*) COST_USD=0 ;; esac
 case "$(lower "$MODEL")"    in deepseek*) COST_USD=0 ;; esac
 
@@ -107,9 +82,8 @@ case "$(lower "$MODEL_ID")" in
 esac
 
 if [ -n "$DEEPSEEK_IN" ]; then
-  # %w is UTC's weekday, which matches Beijing's inside the peak windows;
-  # a missing one reads 0 (Sunday), so a broken date stays off-peak.
-  # Weekends are all off-peak; a bad rate falls back to auto.
+  # %w is UTC's weekday, which matches Beijing's inside the peak windows.
+  # A missing value reads as Sunday, so a broken date stays off-peak.
   PEAK=0
   case "$DEEPSEEK_RATE" in
     peak)    PEAK=1 ;;
@@ -122,10 +96,7 @@ if [ -n "$DEEPSEEK_IN" ]; then
     'BEGIN{printf "%.10f", (i/1000000*pi + o/1000000*po) * (p=="1" ? 2 : 1)}')
 fi
 
-# --- per-turn delta, measured at real turn boundaries ------------------------
-# The statusline is re-rendered many times within a single turn, so the delta is
-# pinned to the human-message count in the transcript. Without that anchor,
-# "last turn" would reset on every redraw and always read close to zero.
+# The statusline redraws many times per turn, so the delta is keyed to the human-message count.
 STATE_FILE="${TMPDIR:-/tmp}/claude_statusline_${SESSION_ID}"
 
 PROMPT_COUNT=0

@@ -1,10 +1,5 @@
 #!/bin/sh
-# Every guard must examine the repository it belongs to, not the cwd it was
-# called from — and must refuse rather than pass when it finds nothing.
-#
-# All three globbed `plugins/*/…` relative to cwd, so running one from anywhere
-# else printed its success line having looked at zero files. That is the exact
-# failure these guards exist to catch, in the guards themselves.
+# Tests that each guard examines its own repository from any cwd, and refuses when it finds nothing.
 #
 #   sh .github/bin/guards-anchored.test.sh
 set -u
@@ -20,9 +15,7 @@ bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-
 
 GUARDS='hooks-executable test-counts posix-sed stale-branches'
 
-# Each guard must SAY how much it examined, so a run that looked at nothing is
-# distinguishable from a clean one. "It printed a success line" is exactly what
-# the broken version did.
+# Each guard must print how much it examined, so an empty run is visible.
 for g in hooks-executable posix-sed; do
   [ -f "$HERE/$g" ] || continue
   out=$( cd "$ROOT" && sh "$HERE/$g" 2>&1 | tail -1 )
@@ -32,8 +25,6 @@ for g in hooks-executable posix-sed; do
   else bad "$g reports a non-zero count" "$out"; fi
 done
 
-# The real case: called from an unrelated directory it must examine the SAME
-# things, because it ships inside the repository it checks.
 for g in hooks-executable posix-sed; do
   [ -f "$HERE/$g" ] || continue
   from_root=$( cd "$ROOT" && sh "$HERE/$g" 2>&1 | tail -1 )
@@ -43,8 +34,7 @@ for g in hooks-executable posix-sed; do
     || bad "$g answer differs by cwd" "root: $from_root / away: $from_away"
 done
 
-# ...including from inside a DIFFERENT git repository, which is what rules out
-# `git rev-parse --show-toplevel` as the anchor.
+# A different git repository rules out `git rev-parse --show-toplevel` as the anchor.
 ( cd "$TMP" && git init -q otherrepo ) >/dev/null 2>&1
 for g in hooks-executable posix-sed; do
   [ -f "$HERE/$g" ] || continue
@@ -55,12 +45,8 @@ for g in hooks-executable posix-sed; do
     || bad "$g resolved the wrong repo" "root: $from_root / other: $from_other"
 done
 
-# Defence in depth: if the anchor is ever lost, a guard that finds nothing must
-# REFUSE rather than print its success line. Tested by placing a copy where the
-# anchor resolves to an empty tree, which is the only way to reach that branch
-# while the anchor is working.
-# One tree PER guard: posix-sed scans .github/bin itself, so copying all three
-# into one directory gives it two scripts to find and the case proves nothing.
+# A copy whose anchor resolves to an empty tree must refuse.
+# One tree per guard, because posix-sed also scans .github/bin and would find the others.
 for g in hooks-executable posix-sed test-counts; do
   [ -f "$HERE/$g" ] || continue
   rm -rf "$TMP/empty-$g"; mkdir -p "$TMP/empty-$g/.github/bin"
@@ -71,9 +57,7 @@ for g in hooks-executable posix-sed test-counts; do
   else bad "$g refuses on an empty tree" "exit $rc: $(printf '%s' "$out" | tail -1)"; fi
 done
 
-# A remote that reports no HEAD branch -- bare, or freshly initialised -- must
-# fall back rather than build the non-ref `origin/(unknown)`. That regression
-# broke stale-branches' own suite and was invisible from this one.
+# A remote with no HEAD branch must not produce `origin/(unknown)`.
 ( cd "$TMP" && git init -q --bare nohead.git
   git clone -q nohead.git noheadwt && cd noheadwt
   git config user.email t@t && git config user.name t
@@ -88,9 +72,7 @@ if [ -f "$HERE/stale-branches" ]; then
   esac
 fi
 
-# stale-branches must read the default branch rather than guessing `main`. A
-# repo whose default is master got every diff failing and `|| continue`
-# swallowing it — a genuinely stale branch reported as none, exit 0.
+# stale-branches must read the default branch, not assume `main`.
 ( cd "$TMP" && git init -q --bare up.git
   git clone -q up.git wt && cd wt
   git config user.email t@t && git config user.name t
@@ -106,8 +88,7 @@ if [ -f "$HERE/stale-branches" ]; then
     *"stale: landed"*) ok "stale-branches finds a dead branch on a master-default repo" ;;
     *) bad "stale-branches on a master default" "$out" ;;
   esac
-  # And it must not offer to delete anything on a repo where it found nothing
-  # to compare against — the destructive direction of the same bug.
+  # It must never offer to delete the default branch.
   cmds=$( cd "$TMP/wt" && sh "$HERE/stale-branches" --commands 2>&1 )
   case "$cmds" in
     *"--delete master"*) bad "stale-branches must never offer to delete the default branch" "$cmds" ;;

@@ -1,6 +1,5 @@
 #!/bin/sh
-# The tool must find a branch whose files all match the default branch, must not
-# flag one with real work, and must be honest about the case it cannot see.
+# Tests that stale-branches lists a landed branch, spares live work and states its blind spot.
 #
 #   sh .github/bin/stale-branches.test.sh
 set -u
@@ -19,7 +18,7 @@ bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-
   git config user.email t@t && git config user.name t
   echo one > a.txt && git add . && git commit -qm base && git branch -M main && git push -q origin main
 
-  # dead: changes a file, then main gets the identical content by another route
+  # dead: main gets the identical content by another route
   git checkout -qb dead && echo two > a.txt && git commit -qam "dead branch work" && git push -q origin dead
   git checkout -q main && echo two > a.txt && git commit -qam "same content, landed separately" && git push -q origin main
 
@@ -42,8 +41,6 @@ case "$cmds" in *"git push origin --delete dead"*) ok "--commands emits a runnab
 case "$cmds" in *live*) bad "--commands must not offer to delete live work" "$cmds" ;;
   *) ok "and offers nothing for the live branch" ;; esac
 
-# The documented blind spot must stay documented: a reader who trusts a clean
-# run needs to know which case it cannot see.
 case "$(cat "$HERE/stale-branches")" in
   *"WHAT IT CANNOT SEE"*) ok "the blind spot is stated in the tool itself" ;;
   *) bad "blind spot undocumented" ;;

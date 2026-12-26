@@ -1,7 +1,7 @@
 {
   "name": "devloop",
   "description": "Work pull requests unattended: prove a PR is ready before asking for review, answer review threads only after pushing the fix, and schedule with something that outlives the session.",
-  "version": "0.24.0",
+  "version": "0.27.0",
   "author": {
     "name": "ZY-Ang"
   },

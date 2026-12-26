@@ -1,34 +1,20 @@
 #!/bin/sh
-# AskUserQuestion, without the blocking.
-#
-# Same shape as the inline tool -- a question, and options with reasons -- but it
-# files a GitHub issue and returns immediately. The human ticks a box whenever
-# they get to it, on whatever device they have. The work does not wait.
-#
+# File a question for the human as a needs-human issue and return without waiting.
 #   ask-async "Should deleted orders keep their invoice number?" \
-#     --context "Writing the delete path. Both readings are defensible." \
+#     --blocked-on decision --irreversible "Numbers cannot be reissued" \
+#     --context "Writing the delete path." \
 #     --option "Keep it|Numbering gets gaps, but invoices stay immutable" \
 #     --option "Drop it|Clean numbering, but invoices become mutable" \
-#     --assume "Keeping it — reversible either way, and immutability is the safer default"
-#
-# --assume is REQUIRED, and is the whole point. An async question is only useful
-# if the work continues, which means you must have decided what to do meanwhile.
-# If you cannot answer it, you are not asking a question -- you are stopping, and
-# should say so in the issue instead.
-#
-# Options are optional but strongly preferred. A question answerable by ticking a
-# box gets answered from a phone in ten seconds. One needing a paragraph waits
-# for someone to be at a desk with the context reloaded.
-#
-# Flags: --context TEXT (required)  --option "Label|Why"  --assume TEXT (required)
-#        --repo owner/name          --dry-run
-#
-# Requires: gh, authenticated.
+#     --assume "Keeping it"
+# Flags: --context TEXT (required)  --assume TEXT (required: work continues on it)
+#        --blocked-on access|decision|fact (required)  --irreversible TEXT (with decision)
+#        --option "Label|Why"  --repo owner/name  --dry-run
+# Env:   PM_REPO  default for --repo
+# Exit:  0 filed · 1 neither filed nor saved · 2 usage or refused · 3 saved to disk only
 
 set -eu
 
-# Marked as agent-authored like everything else posted from here, so that
-# `check-replies` can tell an unanswered question from an answered one.
+# The agent prefix lets check-replies tell an agent comment from a human reply.
 LIB=$(CDPATH= cd -- "$(dirname -- "$0")/../lib" && pwd)
 . "$LIB/agent-prefix.sh"
 . "$LIB/persist.sh"
@@ -38,7 +24,7 @@ PM_LIB=$LIB
 . "$PM_LIB/load-provider.sh"
 pm_load_provider || exit 2
 
-usage() { sed -n '2,26p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,13p' "$0"; exit "${1:-0}"; }
 
 [ $# -ge 1 ] || usage 2
 case "$1" in -h|--help) usage 0 ;; esac
@@ -77,10 +63,7 @@ MSG
   exit 2
 fi
 
-# Why this exists: a needs-human issue reads as diligence and costs the agent
-# nothing, while deciding costs it something. The local optimum is to file
-# everything and decide nothing. Naming the blocker is what separates a question
-# from a decision being handed over.
+# Requiring a blocker stops decisions the agent should make from being handed to the human.
 if [ -z "$BLOCKED" ]; then
   {
     printf 'ask-async: --blocked-on is required. One of:\n\n'
@@ -159,9 +142,7 @@ for l in needs-human question ${AGENT_LABEL}; do
   provider_ensure_label "$l" "$REPO"
 done
 
-# Disk first. An async question is worth nothing if the only copy dies with the
-# session, and this is exactly the moment that happens: the agent has stopped to
-# ask, so nothing else is holding the context.
+# Disk first, so the question survives if filing fails or the session ends.
 NOTE=$(persist_question question "$QUESTION" "$BODY" || true)
 
 fallback() {

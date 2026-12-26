@@ -1,41 +1,20 @@
 #!/bin/sh
-# No GNU-only sed constructs in shipped scripts.
-#
-# `\+`, `\?` and `\|` are GNU extensions to basic regular expressions. POSIX and
-# BSD sed -- which is what macOS ships -- read them as LITERAL characters, so the
-# expression silently matches something else instead of failing.
-#
-# That is what makes it worth a guard rather than a code review note: it does not
-# error anywhere. `s/[^a-z0-9]\+/-/g` collapses runs of non-alphanumerics on
-# Linux and matches a literal "+" on macOS, so a title with spaces kept its
-# spaces, the filename kept them, and a loop over unquoted output then split one
-# note into six phantom entries with no id. Nothing failed; the count was just
-# wrong. See issue 50.
-#
-# The portable forms need no -E:
-#   \+   ->  the atom repeated:  [^x][^x]*
-#   \?   ->  \{0,1\}
-#   \|   ->  two -e expressions, or a bracket
+# Reject GNU-only \+, \? and \| in sed calls, which BSD sed silently reads as literals.
+# Use instead: [^x][^x]*, \{0,1\}, two -e expressions.
 #
 #   sh .github/bin/posix-sed
 set -u
 fail=0
 scanned=0
 
-# Anchored to the repository this script SHIPS IN, not the caller's directory
-# and not `git rev-parse` -- which would resolve to whichever repo the caller
-# happened to be standing in. All of these globbed `plugins/*/...` relative to
-# cwd, so running one from anywhere else printed its success line having
-# examined zero files: the exact failure these guards exist to catch, in the
-# guards themselves.
+# Anchor to this script's repository, not the caller's directory or their git checkout.
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)" || exit 2
 
 for f in plugins/*/bin/* plugins/*/lib/*.sh plugins/*/hooks/* .github/bin/*; do
   [ -f "$f" ] || continue
   case "$f" in *.json|*.md|*.test.sh|*/posix-sed) continue ;; esac
   scanned=$((scanned + 1))
-  # Code lines only. A comment explaining the trap is not the trap, and the
-  # first version of this guard flagged its own explanation of it.
+  # Skip comment lines, which may mention the trap.
   hits=$(grep -n 'sed' "$f" 2>/dev/null | grep -v '^[0-9]*: *#' | grep -E '\\\+|\\\?|\\\|' || true)
   [ -n "$hits" ] || continue
   printf '%s\n' "$hits" | while IFS= read -r line; do

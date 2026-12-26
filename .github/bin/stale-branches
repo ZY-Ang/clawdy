@@ -1,51 +1,22 @@
 #!/bin/sh
-# Remote branches whose work is already on the default branch.
+# List remote branches whose changed files are all identical on the default branch.
 #
-# Not "merged into main" -- `git branch --merged` misses the case that actually
-# accumulates, where the work landed by a different route: squashed, re-landed
-# under a different message, or rewritten in review. Those branches show as
-# unmerged forever and nobody can tell without reading each one.
-#
-# Compares CONTENT: a branch is dead when every file it changes is already
-# identical on the default branch. That covers the common case -- a branch left
-# behind after its pull request merged.
-#
-# WHAT IT CANNOT SEE, stated plainly so nobody trusts a clean run too far: a
-# branch cut from an old base carries the whole history, so its diff against the
-# default branch includes everything the default branch gained since. Those files
-# are NOT identical and the branch reads as live, even when its own work landed
-# long ago by another route. `git cherry` does not help either -- re-landed work
-# has a different patch id, so every commit still reports as unmerged.
-#
-# That case needs a person or an agent to check the SUBSTANCE: does the thing
-# this branch was for exist on the default branch now? Seven such branches were
-# found by hand on this repository (see the cleanup rule in
-# opinionated-claude/conventions.md). This tool would have reported all seven as
-# live.
-#
-# REMOTE (default origin) and BASE (default: the remote's own HEAD) are both
-# settable, and both were undocumented until the guess above bit.
+# WHAT IT CANNOT SEE: a branch cut from an old base can read as live although its work landed,
+# so check such branches by hand.
 #
 #   sh .github/bin/stale-branches            # list them
 #   sh .github/bin/stale-branches --commands # the delete commands, to run
 #
-# Deleting is the caller's move, but per the cleanup rule an agent that has
-# verified them should run the commands rather than ask.
+# Env: REMOTE (default origin), BASE (default: the remote's HEAD).
 set -u
 REMOTE=${REMOTE:-origin}
-# The default branch is READ, not guessed. `main` was hardcoded, so on a repo
-# whose default is master every `git diff "$BASE...$ref"` failed and the
-# `|| continue` below swallowed it -- a genuinely stale branch reported as
-# none, exit 0. This tool is meant to be pointed at other people's
-# repositories, which is exactly where that assumption breaks.
+# Read the default branch, because a wrong guess makes every diff fail and hides stale branches.
 if [ -z "${BASE:-}" ]; then
   BASE=$(git symbolic-ref --short "refs/remotes/$REMOTE/HEAD" 2>/dev/null) || BASE=""
   # A fresh clone may have no remote HEAD ref; ask the remote itself.
   if [ -z "$BASE" ]; then
     _hb=$(git remote show "$REMOTE" 2>/dev/null | sed -n 's/^ *HEAD branch: *//p' | head -1)
-    # A bare or freshly-initialised remote answers "(unknown)". Prepending the
-    # remote name to that produces `origin/(unknown)`, which is not a ref and
-    # was worse than the guess it replaced.
+    # A bare remote answers "(unknown)", which is not a ref.
     case "$_hb" in ''|'(unknown)') _hb="" ;; esac
     [ -n "$_hb" ] && BASE=$REMOTE/$_hb
   fi

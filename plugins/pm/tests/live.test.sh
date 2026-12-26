@@ -1,40 +1,14 @@
 #!/bin/sh
-# A live round-trip against a real backend, for the one bug class a fixture
-# cannot catch.
+# A live round trip against a real backend, for wire-format bugs a fake cannot catch.
 #
-#   PM_LIVE_REPO=owner/scratch sh plugins/pm/tests/live.test.sh
+# PM_LIVE_REPO=owner/scratch sh plugins/pm/tests/live.test.sh
 #
-# #45 was a wrong scalar type in a request body -- `gh api -f` sends a string,
-# the endpoint wanted an integer, every call 422'd -- and every test passed,
-# because every test fakes gh. The tool could not create an edge against any
-# real repository. A fixture for a wire format has to come off the wire; a
-# fixture cannot catch a wrong scalar type AT ALL.
+# PM_LIVE_REPO   throwaway repo, name must contain "scratch"; unset skips with exit 0
+# PM_LIVE_FORCE  set to 1 to drop the "scratch" requirement
+# PM_PROVIDER    backend to exercise, default github
 #
-# Opt-in on purpose: it needs credentials, a network and a throwaway repo, so
-# it is not part of the normal suite, and it skips loudly rather than silently
-# when PM_LIVE_REPO is unset. In CI it exits 0 on the skip line.
-#
-# NOT RUN AGAINST GITHUB, DELIBERATELY. Automating issue and pull request
-# creation on github.com -- even in a throwaway repo -- is synthetic traffic
-# GitHub's terms do not permit, so this suite has never run live against
-# GitHub. That is a known testing gap: the #45 class of bug is exactly what it
-# exists to catch, and exactly what no fixture can. It remains the acceptance
-# test for any provider whose terms allow it -- PM_PROVIDER selects one, and
-# the contract rather than GitHub is what gets exercised.
-#
-# It drives the binaries and reads everything back through the provider seam,
-# asserting the ROUND TRIP, not the exit code. backlog-link once exited 2
-# correctly while being completely broken; what distinguished working from
-# broken was reading the edge back.
-#
-# What it leaves behind, on PM_LIVE_REPO only: the two issues and the question
-# it files are closed at the end, and the claim's draft PR is closed with its
-# branch deleted. If the run dies mid-way the leftovers stay -- titles carry
-# the PID, so the next run does not collide with them.
-#
-# The file names no repository. PM_LIVE_REPO is also required to contain
-# "scratch" (PM_LIVE_FORCE=1 overrides), because this test CLOSES issues in
-# whatever repo it is pointed at.
+# Do not run it against github.com, whose terms do not permit this automated traffic.
+# It files and closes issues and a draft PR, and a run that dies leaves them behind.
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -46,7 +20,6 @@ ok()  { ran=$((ran+1)); printf 'ok   %s\n' "$1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"
         return 0; }
 
-# --- opt in ------------------------------------------------------------------
 if [ -z "${PM_LIVE_REPO:-}" ]; then
   printf 'live.test: PM_LIVE_REPO is not set -- skipping.\n'
   printf '  set it to run the round trip against a throwaway repo:\n'
@@ -54,9 +27,7 @@ if [ -z "${PM_LIVE_REPO:-}" ]; then
   exit 0
 fi
 
-# The repo is disposable or the test does not run. It closes every issue it
-# files, but a crash mid-run leaves them open, and a typo'd PM_LIVE_REPO that
-# points at a real tracker would close real issues.
+# This test closes issues, so refuse a repo that is not marked disposable.
 case "$PM_LIVE_REPO" in
   *scratch*) ;;
   *) if [ "${PM_LIVE_FORCE:-0}" != 1 ]; then
@@ -67,16 +38,12 @@ case "$PM_LIVE_REPO" in
      fi ;;
 esac
 
-# A fixture seam set in the environment would silently fake the run -- the one
-# failure mode this suite exists to make impossible.
+# A fixture variable in the environment would fake the run.
 if [ -n "${BACKLOG_ISSUES_JSON:-}${BACKLOG_ISSUE_JSON:-}${BACKLOG_DEPS_JSON:-}${BACKLOG_LINK_JSON:-}${CHECK_REPLIES_JSON:-}" ]; then
   printf 'live.test: a fixture seam is set in the environment; a live run must not read fixtures\n' >&2
   exit 1
 fi
 
-# The CLI follows the provider. This suite says PM_PROVIDER selects a backend
-# and that the contract rather than GitHub is what gets exercised -- but it
-# demanded gh whatever the provider, so no second backend could ever reach it.
 case "${PM_PROVIDER:-github}" in
   gitlab) LIVE_CLI=glab ;;
   gitea)  LIVE_CLI=curl ;;
@@ -87,16 +54,12 @@ command -v "$LIVE_CLI" >/dev/null 2>&1 || {
 command -v jq  >/dev/null 2>&1 || { echo "live.test: jq is required" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "live.test: git is required" >&2; exit 1; }
 
-# file-issue and ask-async persist a note per filing. A live run must not
-# pollute the local questions dir with scratch issues.
+# Keep scratch filings out of the local questions directory.
 export CLAUDE_QUESTIONS_NO_PERSIST=1
-# A push that cannot authenticate must fail, not hang on a credential prompt.
+# A push that cannot authenticate must fail, not hang on a prompt.
 export GIT_TERMINAL_PROMPT=0
 
-# --- load the configured provider, whatever it is -----------------------------
-# The suite is written against the contract, not against gh: every assertion
-# goes through provider_*, so a second backend fails here in its own way
-# rather than silently passing a github-only test.
+# Assertions go through provider_* so any backend can be tested.
 . "$PM_LIB/load-provider.sh"
 pm_load_provider || exit 1
 provider_available || {
@@ -105,16 +68,12 @@ provider_available || {
   exit 1
 }
 
-# The one CLI call that is not contract: no provider function clones a repo,
-# and the suite needs a real checkout for the claim's branch and push. gh and
-# glab take the same `repo clone <path> <dir>` shape.
+# No provider function clones, so use the backend CLI.
 TMP=${TMPDIR:-/tmp}/live-test.$$
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 if [ "$(provider_name)" = gitea ]; then
-  # No clone CLI: plain git. The token rides in an environment-supplied header
-  # (token as username, as Gitea's basic auth accepts), so it stays off argv
-  # and out of the clone's config; the claim's push inherits it.
+  # Without a clone CLI, pass the token in an env-supplied header to keep it off argv and out of the config.
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
   GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s:x-oauth-basic' "$GITEA_TOKEN" | base64 | tr -d '\n')"
   export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
@@ -125,8 +84,7 @@ fi \
   && ok "cloned $PM_LIVE_REPO" \
   || { bad "clone failed" "$(cat "$TMP/clone.err" 2>/dev/null || true)"; exit 1; }
 
-# A clone of an empty repo lands on an unborn HEAD, which git cannot branch from.
-# Give it one base commit so the claim has something to push against.
+# An empty repo has an unborn HEAD, so give it a base commit.
 if ! git -C "$TMP/wt" rev-parse --verify HEAD >/dev/null 2>&1; then
   ( cd "$TMP/wt"
     git config user.email live@test; git config user.name "live test"
@@ -140,18 +98,15 @@ fi
 RUN=$$   # titles and the branch carry the PID, so reruns never collide
 REPO=$PM_LIVE_REPO
 
-# Every binary runs inside the scratch worktree -- backlog-claim pushes from
-# it, and gh would otherwise infer the surrounding repo.
+# Run inside the scratch worktree, which claim pushes from and gh infers the repo from.
 inwt() { ( cd "$TMP/wt" && "$@" ); }
 
-# The URL a filing prints is backend-shaped; the number comes from a read-back
-# through the provider, which works for any backend and is itself an assertion.
+# Read the number back through the provider, since the printed URL varies by backend.
 issue_num() {
   provider_issues "$REPO" 2>/dev/null \
     | jq -r --arg t "$1" '.[] | select(.title == $t) | .number' | head -1
 }
 
-# --- file two issues ----------------------------------------------------------
 TITLE_A="live test task A $RUN"
 TITLE_B="live test task B $RUN"
 
@@ -169,8 +124,7 @@ URL=$(inwt "$BIN/file-issue" task "$TITLE_B" \
 B_NUM=$(issue_num "$TITLE_B")
 [ -n "$B_NUM" ] && ok "task B reads back as #$B_NUM" || bad "task B did not read back"
 
-# Labels are part of the wire shape too: provider_create_issue once dropped
-# every label and still printed a URL. Read them back.
+# Read labels back, since a filing can print a URL and still drop them.
 lab=$(provider_issue_labels "$A_NUM" "$REPO" | sort | tr '\n' ' ')
 case " $lab " in
   *" priority-low "*" size-s "*" task "*" urgency-low "*) ok "task A carries its axes and kind" ;;
@@ -182,12 +136,11 @@ case " $lab " in
   *) bad "task B's labels did not read back" "got: $lab" ;;
 esac
 
-# --- link, read the edge back, unlink -----------------------------------------
 inwt "$BIN/backlog-link" "$A_NUM" --blocked-by "$B_NUM" --repo "$REPO" >/dev/null \
   && ok "linked: #$A_NUM blocked by #$B_NUM" \
   || bad "backlog-link refused to link"
 
-# THE assertion #45 could not make: the edge exists where the backend keeps it.
+# Read the edge back from the backend.
 blk=$(provider_blocked_by "$A_NUM" "$REPO")
 [ "$blk" = "$B_NUM" ] && ok "the edge reads back: #$A_NUM is blocked by #$B_NUM" \
   || bad "the backend does not record the edge" "got: ${blk:-<nothing>}"
@@ -199,7 +152,6 @@ blk=$(provider_blocked_by "$A_NUM" "$REPO")
 [ -z "$blk" ] && ok "and the edge is gone after unlink" \
   || bad "the unlink did not read back" "still blocked by: $blk"
 
-# --- claim, read the claim back, release --------------------------------------
 BRANCH="live/$RUN"
 
 inwt "$BIN/backlog-claim" "$A_NUM" --branch "$BRANCH" --repo "$REPO" >/dev/null \
@@ -228,7 +180,6 @@ else
   ok "and the claim label is gone"
 fi
 
-# --- the question half: ask-async, check-replies, reply-issue ------------------
 QTITLE="live test question $RUN"
 inwt "$BIN/ask-async" "$QTITLE" \
       --blocked-on access \
@@ -245,8 +196,7 @@ provider_issue_labels "$Q_NUM" "$REPO" | grep -qx needs-human \
   && ok "it carries needs-human" \
   || bad "needs-human did not stick"
 
-# provider_needs_human is check-replies' data path; the body the filing wrote
-# must carry the agent mark -- that is the fact the whole reply protocol reads.
+# The filed body must carry the agent mark, which the reply protocol reads.
 nh=$(provider_needs_human "$REPO")
 printf '%s' "$nh" | jq -e --argjson n "$Q_NUM" 'any(.[]; .number == $n)' >/dev/null 2>&1 \
   && ok "it appears in the needs-human feed" \
@@ -274,7 +224,6 @@ else
   ok "and needs-human is gone"
 fi
 
-# --- close both tasks ----------------------------------------------------------
 for n in "$A_NUM" "$B_NUM"; do
   inwt "$BIN/reply-issue" "$n" "live test $RUN -- closing" --closes --repo "$REPO" >/dev/null \
     && ok "closed #$n" \
@@ -283,10 +232,7 @@ for n in "$A_NUM" "$B_NUM"; do
   [ "$st" = "CLOSED" ] && ok "#$n reads back CLOSED" || bad "#$n did not close" "state: ${st:-<none>}"
 done
 
-# --- tidy the claim's PR -------------------------------------------------------
-# The claim protocol leaves branch and PR behind on purpose; a scratch repo
-# would accumulate one per run. Closing one is plumbing -- the contract has no
-# provider_close_pr, which is exactly the gap #56 records.
+# Close the claim's PR, for which the contract has no function.
 case "$(provider_name)" in
   github)
     gh pr close "$PR_NUM" --repo "$REPO" --delete-branch >/dev/null 2>&1 \
