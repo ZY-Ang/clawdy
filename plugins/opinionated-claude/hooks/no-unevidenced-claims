@@ -1,0 +1,101 @@
+#!/bin/sh
+# Stop hook: refuse a turn that claims a state word without reading the state.
+#
+# The vocabulary: done, verified, applied, deployed, recreated. Each describes
+# something observed, not something believed, so the sentence carrying it needs
+# the check in the same turn. A mechanism is not evidence either -- the deploy
+# that "recreates it" three times ran code nobody had read.
+#
+# WHAT THIS ENFORCES, AND WHAT IT CANNOT. A Stop hook reads the turn's text and
+# its tool calls. It cannot tell whether a good check was run against the right
+# thing. It CAN see the floor: a claim of observed state with NO tool call in
+# the turn cannot have been observed at all. That is the shape this blocks --
+# the confident sentence written from memory. Deciding whether a claimed
+# verification was real remains the reader's job; the vocabulary keeps that
+# honest by naming what counts.
+#
+# Zero tool calls is deliberately the whole exemption. A turn that read
+# /version, a job log, a process start time has a tool call and passes; the
+# check's quality is not this hook's to grade, and a stricter rule would fire
+# on correct output -- the failure mode that gets guards switched off.
+#
+# Escape: CLAUDE_ALLOW_ASKING=1, shared with the sibling hooks -- one switch for
+# "this turn is deliberately about the guards".
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$HERE/../lib/explain.sh"
+. "$HERE/../lib/transcript.sh"
+
+INPUT=$(cat 2>/dev/null || true)
+
+case "${CLAUDE_ALLOW_ASKING:-}" in 1|true) exit 0 ;; esac
+
+field() { printf '%s' "$INPUT" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1; }
+
+case "$INPUT" in *'"stop_hook_active": true'*|*'"stop_hook_active":true'*) exit 0 ;; esac
+
+TRANSCRIPT=$(field transcript_path)
+[ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || exit 0
+
+command -v jq >/dev/null 2>&1 || exit 0
+TURN=$(tail_turn "$TRANSCRIPT")
+LAST=$(printf '%s\n' "$TURN" | jq -rs '
+  [ .[]
+    | select(.type == "assistant")
+    | .message.content
+    | if type == "array" then map(select(.type == "text") | .text) | join("\n") else . end
+  ] | last // ""
+' 2>/dev/null) || exit 0
+[ -n "$LAST" ] || exit 0
+
+TAIL=$(printf '%s' "$LAST" | grep -v '^[[:space:]]*$' | tail -10 | tr 'A-Z' 'a-z')
+
+# The vocabulary words, as claims about state. "done" only in its completed
+# shapes -- "well done" and "done when" are not claims about this work.
+CLAIM=$(printf '%s' "$TAIL" | grep -oE "(^|[^a-z])(verified|deployed|applied|recreated)([^a-z]|$)|(is|are|now) (all )?done([^a-z]|$)" | head -1 | sed 's/^[^a-z]*//; s/[^a-z]*$//')
+[ -n "$CLAIM" ] || exit 0
+
+# The floor: any tool call in this turn. Read from the transcript, never from
+# the message -- "verified against the live object" is an attestation, and the
+# transcript is what knows.
+TOOLS=$(printf '%s\n' "$TURN" | jq -rs '
+  [ .[]
+    | select(.type == "assistant")
+    | .message.content[]?
+    | select(.type == "tool_use")
+  ] | length
+' 2>/dev/null) || TOOLS=0
+case "$TOOLS" in ''|*[!0-9]*) TOOLS=0 ;; esac
+
+[ "$TOOLS" -gt 0 ] && exit 0
+
+explain no-unevidenced-claims \
+  "this turn claims \"$CLAIM\" with no tool call in it. A state word describes something observed; nothing in this turn observed anything." \
+  "Run the check in the same turn -- /version for deployed, the live object for applied, the process start time for recreated, the job log for verified -- then say what it printed. A mechanism is not evidence: claiming the thing that acts on your behalf requires its code read in this turn." \
+  "CLAUDE_ALLOW_ASKING=1 (this turn is deliberately about the guards)" <<MSG
+Nothing in this turn read anything, so the claim was written from memory.
+
+The vocabulary and the check each word requires:
+
+  - deployed   -> what /version, the live object or the deploy log prints
+  - applied    -> the object as it exists now
+  - recreated  -> the process or container start time
+  - verified   -> the command and its output, in this turn
+  - done       -> the state the work leaves behind, read back
+
+A mechanism described as acting ("the sync recreates it", "the hook fires") is
+not evidence that it did or will. Read the code that acts, or run it, before
+the word; believing in the mechanism is exactly how a sentence stays confident
+and wrong.
+
+If believing the claim is right and it came from an earlier turn, one cheap
+check in this turn makes it true to say -- and the reader can tell the
+difference.
+
+A message that merely MENTIONS a guarded word trips this guard too -- it cannot
+tell a mention from a use. Writing about the guards is exactly what the escape
+is for:
+
+  CLAUDE_ALLOW_ASKING=1
+MSG
+exit 2
