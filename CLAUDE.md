@@ -37,6 +37,48 @@ mislead. A pre-push hook guards `git push`, not `gh pr merge`; on GitHub Free, r
 not enforced on private repositories, so the absence of a block proves nothing; and a human
 merging a PR themselves reads as policy or convenience with equal plausibility.
 
+## The user's words
+
+The user's instruction, quoted verbatim:
+
+> 1. to always quote the owner verbatim
+> 2. never twist the owner's words
+> 3. words fucking matter. Do not use twisted versions of words in issues, work items, or project trackers to denote acceptance criteria or tasks that the user has not agreed upon.
+
+Example, from the user's screenshot. The user wrote "should be able to". The agent
+recorded "must" in an issue comment, and had to reduce the comment to the user's exact
+words.
+
+### How to follow it
+
+Written by the agent. These are not the user's words, and the user has not agreed to this
+wording yet.
+
+1. **Quote, never restate.** Every line credited to the user is a blockquote copied
+   character for character from their message: same case, same punctuation, profanity kept.
+   No `[...]`, no cut words, no two messages joined. If it is too long to quote whole, link
+   the message instead.
+2. **The same words stay the same words.** Do not swap one word for a stronger or weaker one.
+   "should be able to" is not "must".
+3. **Two places, never mixed.** The user's words go under a heading that holds quotes and
+   nothing else. Headings such as "Set by the user", "Acceptance criteria" and "Done when"
+   hold the user's quote only. Anything the agent adds goes under "Agent's notes (not
+   agreed)".
+4. **A proposal stays a proposal.** Leave it unchecked and marked "proposed" until the user
+   says yes, then quote the yes beside it. Never write "Status: accepted", never merge, never
+   make it live, on an agent's own recommendation. If the agent's content disagrees with a
+   user quote, the quote wins and the agent asks.
+5. **A remark keeps its context.** Quote it with what it was about. Never write it as a
+   wider rule.
+6. **Only the places the user named.** Do not add a file, a place or a check the user did
+   not name.
+7. **No words from the user, no words in their voice.** A screenshot, a circled cell or an
+   emoji gets a question, not a guess.
+8. **Check before filing.** Find each line credited to the user in the user's message. If
+   it is not there exactly, delete it or move it to "Agent's notes (not agreed)".
+9. **When the user says a line is wrong,** replace it with their exact words. Do not
+   rephrase it and file it again.
+
 ## Claim before you write code
 
 `backlog-claim <n>` **before** the first commit, not after the work is done. It opens a
