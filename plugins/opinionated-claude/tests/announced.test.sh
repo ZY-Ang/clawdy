@@ -54,6 +54,12 @@ blocks "'Now backfilling'"        "The taxonomy is agreed.
 
 Now backfilling across all 118 open issues."
 
+# --- the correction-family, from the session that added the vocabulary ---------
+blocks "'Correcting that now'" "Fair -- the rule I violated is the queue one.
+
+Correcting that now -- PR 450 gets its node immediately."
+allows "'Corrected ..., now right'" "Corrected the comment; the rule now reads right."
+
 # --- first-person promises ----------------------------------------------------
 blocks "\"I'll rebase and push\"" "That is the conflict.
 

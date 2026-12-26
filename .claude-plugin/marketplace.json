@@ -4,7 +4,7 @@
     "name": "ZY-Ang",
     "url": "https://github.com/ZY-Ang"
   },
-  "description": "Claude Code plugins worth open-sourcing. Small, opinionated tools that do one job.",
+  "description": "Claude Code plugins. Small, opinionated tools that do one job.",
   "plugins": [
     {
       "name": "mvp-kit",
@@ -14,42 +14,42 @@
     {
       "name": "adhd",
       "source": "./plugins/adhd",
-      "description": "Shape every reply for a reader with ADHD and explain it like they are new to the topic: next action first, numbered steps, zero jargon, and never cutting the context needed to understand it."
+      "description": "Shape every reply for a reader who takes in only the first five or six words: the answer first, then the reasoning in a few short lines."
     },
     {
       "name": "handoff",
       "source": "./plugins/handoff",
-      "description": "Write a handoff document that lets a fresh session resume work without re-discovering context, with failed attempts recorded so nobody walks the same dead end twice."
+      "description": "Write a handoff document that lets a fresh session resume work, including what already failed."
     },
     {
       "name": "statusline",
       "source": "./plugins/statusline",
-      "description": "Statusline showing model, context use and token counts — with cost shown on Bedrock and DeepSeek, where you are actually billed per token."
+      "description": "Statusline showing model, context use and token counts, with cost on Bedrock and DeepSeek, where you are billed per token."
     },
     {
       "name": "devloop",
       "source": "./plugins/devloop",
-      "description": "Work a GitHub backlog unattended without stalling: prove a PR is actually mergeable before asking for review, poll for CI success because it is never evented, and reply to review threads only after the fix is pushed."
+      "description": "Work pull requests unattended: prove a PR is ready before asking for review, answer review threads only after pushing the fix, and schedule with something that outlives the session."
     },
     {
       "name": "opinionated-claude",
       "source": "./plugins/opinionated-claude",
-      "description": "Install working conventions into your CLAUDE.md: act autonomously instead of asking permission to push, keep private infrastructure detail out of public repositories, keep changes surgical, and never claim something is verified without evidence."
+      "description": "Install working conventions into your CLAUDE.md, with hooks that enforce them: act without asking permission, protect private detail in public repositories, and never claim something is verified without evidence."
     },
     {
       "name": "issues",
       "source": "./plugins/issues",
-      "description": "Deprecated — merged into `pm`. Install `pm` and uninstall this; the commands no longer ship here."
+      "description": "Deprecated. Merged into `pm`: install `pm` and uninstall this."
     },
     {
       "name": "north-star",
       "source": "./plugins/north-star",
-      "description": "Agree a goal with a human, write it down, get it approved, then work towards it unattended on a heartbeat — using the issue tracker as the job queue and stopping when the goal is provably met."
+      "description": "Agree a goal with the user, get it approved, then work towards it unattended until it is provably reached."
     },
     {
       "name": "pm",
       "source": "./plugins/pm",
-      "description": "Project management for an unattended loop: file work and ask questions without blocking, then order what comes back — a deterministic queue by severity, priority and how much each item unblocks."
+      "description": "File work, ask questions without blocking, and order the backlog the same way every time. Works with GitHub, GitLab and Gitea."
     }
   ]
 }
