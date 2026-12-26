@@ -35,6 +35,16 @@ pr-watch --all          # every open PR you own; cannot be combined with --wait
 | `1` | not ready; it prints the reason and the fix |
 | `2` | could not tell — never treat this as a pass |
 
+An open review thread changes the verdict:
+
+| Open threads | Verdict |
+| --- | --- |
+| none | `READY TO MERGE`, if everything else passes |
+| written only by agents or bots | not ready: fix it, reply with the commit, resolve it |
+| a person wrote in it, or it is flagged for one | `READY FOR REVIEW` at most, with each thread listed |
+
+Bots are accounts the host marks as bots, plus the logins in `PR_WATCH_BOTS` (comma-separated).
+
 `mergeStateStatus` says what to do next:
 
 | Value | Do |
@@ -71,6 +81,8 @@ A provider must:
 - **Exit non-zero for a verb it does not know.** An empty exit `0` from `list` reads as "no open PRs".
 - **Emit every field in `FIELDS` (`bin/pr-watch`), empty rather than absent.** A missing
   `statusCheckRollup`, `isDraft` or `reviewDecision` reads as green.
+- **Send `reviewThreads`:** `[{isResolved, path, comments: [{author, isBot, body}]}]`, oldest comment
+  first. Without it the verdict stops at `READY FOR REVIEW`.
 - **Derive `BEHIND`** by comparing the recorded base sha with the base's tip, if the host has no field for it.
 - **Not prompt.** Stdin is closed, so a prompt gets EOF.
 
@@ -106,7 +118,8 @@ gitea-api -X POST repos/{o}/{r}/pulls --input pr.json    # base, head, title, bo
 - **A person in the thread:** fix it and reply, but never resolve it. Resolving takes away their
   chance to disagree.
 - **A finding that contradicts an instruction or a recorded decision:** reply with the conflict,
-  leave it open, and flag it.
+  leave it open, and add a line `needs-human: <decision>`. `pr-watch` reads that flag only in the
+  thread's last comment, and only with the agent mark.
 
 Every reply and PR description carries the agent mark. `reply-issue` adds it; `gh` does not.
 
