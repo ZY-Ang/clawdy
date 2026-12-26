@@ -1,7 +1,7 @@
 {
   "name": "adhd",
-  "description": "Shape every reply for a reader who takes in only the first five or six words: a few short lines, the answer first, the reasoning in short lines after it, and only words the user's tools use.",
-  "version": "0.2.0",
+  "description": "Shape every reply for a reader who takes in only the first five or six words: the answer first, then the reasoning in a few short lines.",
+  "version": "0.3.0",
   "author": {
     "name": "ZY-Ang"
   },
