@@ -1,7 +1,7 @@
 {
   "name": "statusline",
-  "description": "Statusline showing model, context use and token counts — with cost shown on Bedrock and DeepSeek, where you are actually billed per token.",
-  "version": "0.4.0",
+  "description": "Statusline showing model, context use and token counts, with cost on Bedrock and DeepSeek, where you are billed per token.",
+  "version": "0.5.0",
   "author": {
     "name": "ZY-Ang"
   },

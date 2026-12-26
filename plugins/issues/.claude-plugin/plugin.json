@@ -1,7 +1,7 @@
 {
   "name": "issues",
-  "description": "Deprecated — merged into `pm`, which now carries filing, asking and the queue that orders what comes back. Install `pm` and uninstall this; the commands no longer ship here.",
-  "version": "0.2.0",
+  "description": "Deprecated. Merged into `pm`: install `pm` and uninstall this.",
+  "version": "0.3.0",
   "author": {
     "name": "ZY-Ang"
   },
