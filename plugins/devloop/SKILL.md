@@ -79,7 +79,26 @@ row end the wait.
 
 ### Gitea
 
-Set `GITEA_URL` and `GITEA_TOKEN`; it needs only `curl` and `jq`.
+Use `tea`, Gitea's CLI (v0.16.0 or later), for pull request work. Sign in with `tea login add`; outside
+a clone, add `--repo owner/repo`.
+
+```bash
+tea pulls create --base main --head <branch> --title "..." --description-file body.md
+tea pulls 14                      # view; tea pulls list --state all
+tea pulls review-comments 14      # inline comments with their ids
+tea pulls reply 14 41 < reply.md  # reply in the thread that holds comment 41
+tea pulls resolve 37              # or unresolve; 37 is the thread's first comment
+```
+
+- **Answer a thread with `reply`.** A new review (`review`, `approve`, `reject`) opens new threads and
+  leaves the old one unanswered.
+- **Pass bodies as files.** `tea` reads stdin whenever it is not a terminal, so a reply typed as an
+  argument needs `</dev/null`.
+- **Resolve the thread's first comment.** Gitea reads a thread's state from that one.
+- **Do not script `tea api`.** It exits `0` on an HTTP error.
+
+`pr-watch` and `gitea-api` need `GITEA_URL` and `GITEA_TOKEN`, plus `curl` and `jq`. Use `gitea-api` for
+what `tea` does not cover:
 
 ```bash
 PR_WATCH_PROVIDER=pr-watch-gitea pr-watch 14
@@ -87,11 +106,13 @@ gitea-api repos/{o}/{r}/pulls/{n}                        # like `gh api`; path i
 gitea-api repos/{o}/{r}/pulls/{n}/reviews/{id}/comments
 gitea-api repos/{o}/{r}/commits/{sha}/status
 gitea-api -X POST repos/{o}/{r}/pulls --input pr.json    # base, head, title, body
+gitea-api -X POST repos/{o}/{r}/pulls/{n}/comments/{id}/replies --input reply.json   # body
+gitea-api -X POST repos/{o}/{r}/pulls/comments/{id}/resolve   # or /unresolve; no {n}
 ```
 
 - `gitea-api` exits `0` on 2xx, `1` on an HTTP error, `2` when it could not ask. Lists are paged:
   `?page=N&limit=50`.
-- A title starting `WIP:` or `[WIP]` is Gitea's draft; there is no draft flag.
+- A title starting `WIP:` or `[WIP]` is Gitea's draft. `tea pulls create --draft` adds it.
 - `warning` counts as failing and `skipped` as passing, as in Gitea's own merge gate.
 - `APPROVED` needs as many official approvals as the base branch requires, and at least one.
 
