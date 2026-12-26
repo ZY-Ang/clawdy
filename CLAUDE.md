@@ -2,6 +2,19 @@
 
 ## Merge authority
 
+The user's words, quoted verbatim:
+
+> FYI your github credentials have been changed - an agent can no longer merge their own PRs WITHOUT an APPROVAL from the relevant code owners. So that rule is no longer accurate.
+>
+> It should now roughly be: agents have their own access, and are to automatically merge when they deem fit autonomously. If the code owner(s) already stamped an approval on the PR
+
+Agent's notes (not agreed): the user wrote "roughly", so the wording above is theirs and
+the rest of this section is not yet rewritten to match. Read the old rule below as
+superseded by those words. This repository has no `CODEOWNERS` file, so who counts as "the
+relevant code owners" is not written down.
+
+### Superseded rule, kept for history
+
 **A human reviews everything. An agent does not merge its own pull requests.**
 
 Recorded from https://github.com/ZY-Ang/clawdy/issues/34, where the answer was:
