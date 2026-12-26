@@ -20,6 +20,18 @@ mislead. A pre-push hook guards `git push`, not `gh pr merge`; on GitHub Free, r
 not enforced on private repositories, so the absence of a block proves nothing; and a human
 merging a PR themselves reads as policy or convenience with equal plausibility.
 
+## The owner's words
+
+The owner's instruction, quoted verbatim:
+
+> 1. to always quote the owner verbatim
+> 2. never twist the owner's words
+> 3. words fucking matter. Do not use twisted versions of words in issues, work items, or project trackers to denote acceptance criteria or tasks that the user has not agreed upon.
+
+Example, from the owner's screenshot. The owner wrote "should be able to". The agent
+recorded "must" in an issue comment, and had to reduce the comment to the owner's exact
+words.
+
 ## Claim before you write code
 
 `backlog-claim <n>` **before** the first commit, not after the work is done. It opens a
