@@ -8,6 +8,10 @@ The user's words, quoted verbatim:
 >
 > It should now roughly be: agents have their own access, and are to automatically merge when they deem fit autonomously. If the code owner(s) already stamped an approval on the PR
 
+A later message from the user, quoted verbatim:
+
+> the github guardrails will prevent accidental merges in other conditions, as per normal review flows
+
 Agent's notes (not agreed): the user wrote "roughly", so the wording above is theirs and
 the rest of this section is not yet rewritten to match. Read the old rule below as
 superseded by those words. This repository has no `CODEOWNERS` file, so who counts as "the
