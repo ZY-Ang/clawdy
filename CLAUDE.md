@@ -65,9 +65,9 @@ wording yet.
    hold the user's quote only. Anything the agent adds goes under "Agent's notes (not
    agreed)".
 4. **A proposal stays a proposal.** Leave it unchecked and marked "proposed" until the user
-   says yes, then quote the yes beside it. Never write "Status: accepted", never merge, never
-   make it live, on an agent's own recommendation. If the agent's content disagrees with a
-   user quote, the quote wins and the agent asks.
+   says yes, then quote the yes beside it. Never write "Status: accepted" on an agent's own
+   recommendation. For merging, follow "Merge authority". If the agent's content disagrees
+   with a user quote, the quote wins and the agent asks.
 5. **A remark keeps its context.** Quote it with what it was about. Never write it as a
    wider rule.
 6. **Only the places the user named.** Do not add a file, a place or a check the user did
