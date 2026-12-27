@@ -6,6 +6,8 @@ user-invocable: true
 
 # tracker
 
+If a command here is not on your `PATH`, run it from `../../bin/`, relative to this file.
+
 A note in a chat reply is lost with the session. File it in the same turn you notice it.
 
 ```bash

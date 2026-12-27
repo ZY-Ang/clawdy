@@ -1,21 +1,23 @@
 ---
 name: opinionated-claude
-description: Install working conventions into your CLAUDE.md — act without asking permission for implied steps, keep changes surgical, keep private infrastructure detail out of public repositories, and never claim something is verified without evidence. Use when an agent keeps asking permission, when setting up a new machine, or when the user runs /opinionated-claude.
+description: Install working conventions into your CLAUDE.md or AGENTS.md — act without asking permission for implied steps, keep changes surgical, keep private infrastructure detail out of public repositories, and never claim something is verified without evidence. Use when an agent keeps asking permission, when setting up a new machine, or when the user runs /opinionated-claude.
 user-invocable: true
 ---
 
 # opinionated-claude
 
 ```bash
-"$HOME/.claude/plugins/marketplaces/clawdy/plugins/opinionated-claude/bin/opinionated-claude-install"
+../../bin/opinionated-claude-install
 ```
 
-Use the full path; a plugin's `bin/` is only on the Bash tool's `PATH`.
+The path is relative to this file. A user running it from a terminal needs the full path.
 
 | Flag | Effect |
 | --- | --- |
 | *(none)* | writes `~/.claude/CLAUDE.md` |
-| `--project` | writes `CLAUDE.md` at the root of the current repo |
+| `--antigravity` | writes `~/.gemini/AGENTS.md`, which Antigravity reads |
+| `--project` | writes `CLAUDE.md` at the root of the current repo, or `AGENTS.md` if that is the only one there |
+| `--project --antigravity` | writes `AGENTS.md` at the root of the current repo |
 | `--print` | prints the conventions, writes nothing |
 | `--remove` | takes them back out |
 
@@ -23,7 +25,12 @@ The text goes between `<!-- BEGIN opinionated-claude -->` and `<!-- END opiniona
 Everything outside the markers is kept. Re-running replaces what is between them, so put your own
 changes outside, or edit the plugin's `conventions.md` and re-install.
 
+Claude Code reads `AGENTS.md` only when there is no `CLAUDE.md`, so adding a `CLAUDE.md` beside an existing
+`AGENTS.md` would switch that file off.
+
 ## The hooks
+
+These run in Claude Code only.
 
 Four `Stop` hooks enforce the conventions agents forget most. Each refuses to end the turn:
 

@@ -25,6 +25,28 @@ mkproj
   || bad "opinionated-claude writes to the repo root" "$(find "$TMP/p" -name CLAUDE.md | head -1)"
 [ -f "$TMP/p/deep/sub/CLAUDE.md" ] && bad "and not into the subdirectory" || ok "and not into the subdirectory"
 
+# Claude Code ignores AGENTS.md beside a CLAUDE.md, so the installer must not create one there.
+mkproj; echo "house rules" > "$TMP/p/AGENTS.md"
+( cd "$TMP/p" && HOME="$TMP/home" sh "$OC" --project ) >/dev/null 2>&1
+grep -q 'BEGIN opinionated-claude' "$TMP/p/AGENTS.md" && ok "--project uses an AGENTS.md that is alone" \
+  || bad "--project uses an AGENTS.md that is alone"
+grep -q 'house rules' "$TMP/p/AGENTS.md" && ok "and keeps what was in it" || bad "and keeps what was in it"
+[ -e "$TMP/p/CLAUDE.md" ] && bad "and creates no CLAUDE.md" || ok "and creates no CLAUDE.md"
+
+mkproj; echo a > "$TMP/p/AGENTS.md"; echo c > "$TMP/p/CLAUDE.md"
+( cd "$TMP/p" && HOME="$TMP/home" sh "$OC" --project ) >/dev/null 2>&1
+grep -q 'BEGIN opinionated-claude' "$TMP/p/CLAUDE.md" && ok "--project uses CLAUDE.md when both exist" \
+  || bad "--project uses CLAUDE.md when both exist"
+
+mkproj
+( cd "$TMP/p" && HOME="$TMP/home" sh "$OC" --project --antigravity ) >/dev/null 2>&1
+[ -f "$TMP/p/AGENTS.md" ] && [ ! -e "$TMP/p/CLAUDE.md" ] && ok "--project --antigravity writes AGENTS.md" \
+  || bad "--project --antigravity writes AGENTS.md"
+( cd "$TMP/p" && HOME="$TMP/home" sh "$OC" --antigravity ) >/dev/null 2>&1
+grep -q 'BEGIN opinionated-claude' "$TMP/home/.gemini/AGENTS.md" 2>/dev/null \
+  && [ ! -e "$TMP/home/.claude/CLAUDE.md" ] && ok "--antigravity writes ~/.gemini/AGENTS.md" \
+  || bad "--antigravity writes ~/.gemini/AGENTS.md"
+
 mkproj
 ( cd "$TMP/p/deep/sub" && HOME="$TMP/home" sh "$SL" --project ) >/dev/null 2>&1
 [ -f "$TMP/p/.claude/settings.json" ] && ok "statusline writes settings to the repo root" \

@@ -1,7 +1,7 @@
 {
   "name": "adhd",
   "description": "Shape every reply for a reader who takes in only the first five or six words: the answer first, then the reasoning in a few short lines.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": {
     "name": "ZY-Ang"
   },

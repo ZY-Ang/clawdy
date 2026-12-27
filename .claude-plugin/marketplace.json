@@ -34,7 +34,7 @@
     {
       "name": "opinionated-claude",
       "source": "./plugins/opinionated-claude",
-      "description": "Install working conventions into your CLAUDE.md, with hooks that enforce them: act without asking permission, protect private detail in public repositories, and never claim something is verified without evidence."
+      "description": "Install working conventions into your CLAUDE.md or AGENTS.md, with hooks that enforce them: act without asking permission, protect private detail in public repositories, and never claim something is verified without evidence."
     },
     {
       "name": "issues",
