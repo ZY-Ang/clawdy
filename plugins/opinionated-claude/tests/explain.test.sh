@@ -1,7 +1,5 @@
 #!/bin/sh
-# The same thirty-five lines, reprinted on every block, bury the one line that
-# changed. These cases are about how much a block says -- never about what it
-# catches, which the three sibling suites own.
+# Tests how much text a block prints: full rationale once per session and hook, short form after.
 #
 #   sh plugins/opinionated-claude/tests/explain.test.sh
 
@@ -21,8 +19,7 @@ bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"
 
 CLAUDE_HOOK_STATE_DIR=$TMP/explained; export CLAUDE_HOOK_STATE_DIR
 
-# A session IS its transcript path, so a case wanting a second session writes a
-# second file rather than pretending.
+# A session is its transcript path, so a second session needs a second file.
 session() {
   printf '%s' "$2" | jq -Rs '{type:"assistant",message:{content:[{type:"text",text:.}]}}' \
     > "$TMP/$1.jsonl"
@@ -44,15 +41,11 @@ I'll rebase onto main and push."
 session s1 "$ANNOUNCE"
 session s2 "$ANNOUNCE"
 
-# --- the first block still teaches -------------------------------------------
-# Cutting the rationale everywhere would fix the noise by deleting the thing it
-# is noise about. The model has to be told why once.
 first=$(block "$HOOK" s1)
 case "$first" in *"Nothing will resume this turn"*) ok "the first block prints the rationale" ;;
                  *) bad "the first block prints the rationale" "$first" ;; esac
 case "$first" in *rc=2*) ok "and still blocks" ;; *) bad "and still blocks" "$first" ;; esac
 
-# --- the second says the same thing in three lines ---------------------------
 second=$(block "$HOOK" s1)
 case "$second" in *"Nothing will resume this turn"*)
     bad "a repeat drops the rationale" "still printed in full" ;;
@@ -65,9 +58,6 @@ n1=$(lines "$first"); n2=$(lines "$second")
 [ "$n1" -gt "$n2" ] && ok "and shorter than the first ($n1 -> $n2)" \
                     || bad "and shorter than the first" "$n1 -> $n2"
 
-# --- and it is still actionable ----------------------------------------------
-# A one-liner that only says "blocked" is the caveman failure: shorter, and
-# impossible to act on without going to look up what it means.
 case "$second" in *no-announced-work*) ok "the short form names the rule" ;;
                   *) bad "the short form names the rule" "$second" ;; esac
 case "$second" in *"i'll"*) ok "and quotes what tripped it" ;;
@@ -75,35 +65,21 @@ case "$second" in *"i'll"*) ok "and quotes what tripped it" ;;
 case "$second" in *"say what you did"*) ok "and names the fix" ;;
                   *) bad "and names the fix" "$second" ;; esac
 
-# The escape belongs in the SHORT form above all, because a turn writing about
-# the guard is blocked repeatedly and by then the long form has stopped coming.
 case "$second" in *CLAUDE_ALLOW_ASKING=1*) ok "and names the escape" ;;
                   *) bad "and names the escape" "$second" ;; esac
 case "$second" in *CLAUDE_HOOK_VERBOSE=1*) ok "and how to get the long form back" ;;
                   *) bad "and how to get the long form back" "$second" ;; esac
 
-# --- per session, not once ever ----------------------------------------------
-# Keyed on the session, so tomorrow's session is taught too. A global "already
-# explained" would silence the hook for every session after the first.
 other=$(block "$HOOK" s2)
 case "$other" in *"Nothing will resume this turn"*) ok "a different session is taught too" ;;
                  *) bad "a different session is taught too" "$other" ;; esac
 
-# --- per hook, not once per session ------------------------------------------
-# no-bare-refs has never explained itself in this session, whatever its siblings
-# have said.
 session r1 "Filed #64, then #65."
 r=$(block "$REFS" r1)
 case "$r" in *"A reader cannot tell"*) ok "each hook explains itself once" ;;
              *) bad "each hook explains itself once" "$r" ;; esac
 
-# --- the short form has to stand alone ---------------------------------------
-#
-# A compaction happens in place -- same session, same transcript path -- so the
-# state file survives it and the rationale it recorded does not. After one, the
-# model only ever sees the short form, holding nothing else. So each fix line
-# has to carry the facts a reader cannot infer: not just what to write instead,
-# but why the obvious alternative fails, and what it must NOT over-correct.
+# After a compaction the model may see only the short form, so each fix line must stand alone.
 short() { block "$1" "$2" >/dev/null; block "$1" "$2"; }
 
 a=$(short "$HOOK" s1)
@@ -123,14 +99,10 @@ q=$(short "$REFS" r2)
 case "$q" in *https://*) ok "short form: shows the replacement, not just the rule" ;;
              *) bad "short form: shows the replacement, not just the rule" "$q" ;; esac
 
-# --- the long form on demand -------------------------------------------------
 v=$(CLAUDE_HOOK_VERBOSE=1 block "$HOOK" s1)
 case "$v" in *"Nothing will resume this turn"*) ok "CLAUDE_HOOK_VERBOSE=1 brings it back" ;;
              *) bad "CLAUDE_HOOK_VERBOSE=1 brings it back" "$v" ;; esac
 
-# --- unable to remember -> keep explaining -----------------------------------
-# The failure has a direction: repeating an explanation costs a screen, losing
-# it costs the model the reason it was blocked.
 : > "$TMP/not-a-dir"
 u=$(CLAUDE_HOOK_STATE_DIR=$TMP/not-a-dir/sub block "$HOOK" s1)
 case "$u" in *"Nothing will resume this turn"*) ok "an unusable state dir stays verbose" ;;

@@ -1,11 +1,9 @@
 #!/bin/sh
-# gitea-api against a stub curl: what goes over the wire, and the exit codes.
+# Tests gitea-api against a stub curl: what goes over the wire, and the exit codes.
 #
 #   sh plugins/devloop/tests/gitea-api.test.sh
 #
-# No live Gitea instance is used (one is pending a scratch instance). Response
-# shapes follow Gitea's published API schema (https://docs.gitea.com/api and
-# modules/structs in https://github.com/go-gitea/gitea).
+# Response shapes follow Gitea's published API schema, not a live instance.
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -36,7 +34,6 @@ call() { # args to gitea-api; sets out, err, rc
 
 PR='{"id":101,"number":14,"title":"Add a thing","state":"open","draft":false,"mergeable":true}'
 
-# --- reads -------------------------------------------------------------------
 reset; route GET "$A/repos/o/r/pulls/14" 200 "$PR"
 call repos/o/r/pulls/14
 if [ "$rc" -eq 0 ] && [ "$(printf '%s' "$out" | jq -r .number)" = 14 ]
@@ -48,7 +45,6 @@ if [ "$rc" -eq 0 ] && grep -qx "REQ GET $A/repos/o/r/pulls/14" "$TMP/log"
 then ok "trailing slash on GITEA_URL and leading slash on the path"
 else bad "trailing slash on GITEA_URL and leading slash on the path" "$(cat "$TMP/log")"; fi
 
-# --- the token --------------------------------------------------------------
 reset; route GET "$A/user" 200 '{"id":1,"login":"me"}'
 call user
 if grep '^ARGV' "$TMP/log" | grep -q "$TOKEN"
@@ -64,7 +60,6 @@ cfg=$(sed -n 's/^ARGV.* -K \([^ ]*\) .*/\1/p' "$TMP/log" | head -1)
 if [ -n "$cfg" ] && [ ! -e "$cfg" ]
 then ok "the config file is removed afterwards"; else bad "the config file is removed afterwards" "cfg=$cfg"; fi
 
-# --- writes -----------------------------------------------------------------
 reset; route POST "$A/repos/o/r/pulls" 201 '{"number":15}'
 printf '%s' '{"base":"main","head":"feat","title":"WIP: thing","milestone":3}' > "$TMP/in.json"
 call -X POST repos/o/r/pulls --input "$TMP/in.json"
@@ -88,7 +83,6 @@ call -X POST repos/o/r/pulls --input "$TMP/missing.json"
 if [ "$rc" -eq 2 ] && ! grep -q '^REQ' "$TMP/log"
 then ok "a missing --input file is exit 2, nothing sent"; else bad "a missing --input file is exit 2, nothing sent" "rc=$rc"; fi
 
-# --- errors -----------------------------------------------------------------
 reset; route GET "$A/repos/o/r/pulls/99" 404 '{"message":"The target couldn'"'"'t be found.","url":"https://gitea.com/api/swagger"}'
 call repos/o/r/pulls/99
 case "$rc:$err:$out" in
@@ -116,7 +110,6 @@ reset; route DELETE "$A/repos/o/r/issues/comments/7" 204 ''
 call -X DELETE repos/o/r/issues/comments/7
 if [ "$rc" -eq 0 ]; then ok "204 No Content is success"; else bad "204 No Content is success" "rc=$rc err=$err"; fi
 
-# --- configuration and usage -----------------------------------------------
 reset
 U=; call user; unset U
 case "$rc:$err" in "2:"*GITEA_URL*) ok "missing GITEA_URL: exit 2 naming it" ;;

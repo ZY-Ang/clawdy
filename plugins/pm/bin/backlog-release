@@ -1,22 +1,10 @@
 #!/bin/sh
 # Give a claimed issue back to the queue.
-#
 #   backlog-release 42 --reason "blocked on the DNS record"
 #   backlog-release 42 --reason "wrong shape, splitting it" --repo o/n
-#
-# A claim that is abandoned silently is worse than no claim: the queue keeps
-# skipping the issue because something is supposedly working it, and nothing
-# ever is. `backlog-triage` reports claims that have gone quiet; this is how a
-# session hands one back on purpose.
-#
-# --reason is REQUIRED. A release with no reason leaves the next session to
-# rediscover whatever stopped this one, which is the cost the claim was meant to
-# avoid in the first place.
-#
-# The branch and the draft pull request are LEFT ALONE. Work already pushed is
-# evidence, and deleting it to tidy up a label loses the only record of what was
-# tried. Close the pull request by hand if it is genuinely worthless.
-#
+# --reason is required, so the next session learns what stopped this one.
+# The branch and draft PR are left alone, since pushed work is worth keeping.
+# Env:  PM_REPO, BACKLOG_ISSUE_JSON (file holding one issue, instead of asking)
 # Exit: 0 released · 1 nothing to release · 2 usage, or could not tell.
 
 set -eu
@@ -27,7 +15,7 @@ PM_LIB=$HERE/../lib
 pm_load_provider || exit 2
 . "$HERE/../lib/agent-prefix.sh"
 
-usage() { sed -n '2,20p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,8p' "$0"; exit "${1:-0}"; }
 
 say_backend() {
   [ -n "${PROVIDER_ERR:-}" ] || return 0
@@ -72,10 +60,7 @@ else
 fi
 [ -n "$ISSUE" ] || { echo "backlog-release: no data for issue $NUM" >&2; exit 2; }
 
-# Validate once, here, rather than letting jq's exit code leak out through
-# set -e. Unparseable input exited 5 with a jq parse error on stderr, which is
-# neither this tool's contract nor a message anyone can act on. "Could not tell"
-# is 2, always -- the same rule pr-watch holds.
+# Validate here so bad input exits 2 instead of jq's own status.
 printf '%s' "$ISSUE" | jq -e . >/dev/null 2>&1 || {
   echo "backlog-release: issue $NUM did not come back as JSON -- refusing to guess" >&2; exit 2; }
 
@@ -85,9 +70,7 @@ case " $LABELS " in
   *) echo "backlog-release: issue $NUM is not claimed. Nothing to hand back." >&2; exit 1 ;;
 esac
 
-# Comment first. If the label comes off and the note does not, the issue returns
-# to the queue with no record of why it was dropped -- which is the exact state
-# this command exists to prevent.
+# Comment first, so the issue never returns to the queue without the reason.
 provider_comment "$NUM" "$(agent_prefix "Released back to the queue.
 
 $REASON

@@ -2,12 +2,11 @@
 # The `gh api` equivalent for Gitea: one REST call, response body on stdout.
 #
 #   gitea-api repos/o/r/pulls/14
-#   gitea-api repos/o/r/issues/14/timeline
 #   gitea-api -X POST repos/o/r/pulls --input body.json
 #   gitea-api -X PATCH repos/o/r/issues/14 --input - < body.json
 #
 # The path is relative to $GITEA_URL/api/v1; a leading slash is accepted.
-# Configured by GITEA_URL and GITEA_TOKEN in the environment.
+# Env: GITEA_URL, GITEA_TOKEN.
 #
 # Exit codes:
 #   0  HTTP 2xx
@@ -45,8 +44,7 @@ tmp=$(umask 077 && mktemp -d) || { echo "gitea-api: cannot create a temp directo
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 2' INT TERM
 
-# The token goes in a mode-600 curl config file, never on the command line,
-# where any process listing would show it.
+# The token goes in a mode-600 curl config file, because process listings show command lines.
 ( umask 077 && printf 'header = "Authorization: token %s"\n' "$GITEA_TOKEN" > "$tmp/auth" )
 
 set -- -sS -g -K "$tmp/auth" -X "$method" -H 'Accept: application/json' \

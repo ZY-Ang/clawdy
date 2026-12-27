@@ -1,14 +1,6 @@
-# Is this issue body readable, and is this question actually a question?
-#
-# Two guards, both structural. Prose in a skill did not stop agents writing
-# essays or stalling; nothing checked, so nothing changed.
-#
-# The prose rule is deliberately identical to devloop's `pr-desc-check`: at most
-# 12 prose lines and 4000 characters outside <details> and fenced code, where
-# bullets, numbers, headings, quotes and table rows are not prose. It is
-# reimplemented here rather than shelled out to, because a guard that silently
-# does nothing when a sibling plugin is absent is worse than no guard. If you
-# change one, change both.
+# Length and blocker checks for issue bodies and questions.
+# The prose rule mirrors devloop's pr-desc-check; change both together.
+# CLAUDE_ISSUE_PROSE_MAX and CLAUDE_ISSUE_CHAR_MAX override the limits.
 
 PROSE_MAX=${CLAUDE_ISSUE_PROSE_MAX:-12}
 CHAR_MAX=${CLAUDE_ISSUE_CHAR_MAX:-4000}
@@ -53,14 +45,8 @@ check_shape() {
   return 1
 }
 
-# --- is this a question, or a decision being avoided? ------------------------
-#
-# A `needs-human` issue is a stall wearing the costume of diligence: it reads as
-# careful, and it converts "I will fix this" into "you must now read this and
-# choose". Filing was made cheap on purpose; deciding was not. The local optimum
-# is to file everything and decide nothing, and that is what happens.
-#
-# So a question has to name what it is blocked ON, and only two answers survive.
+# check_blocker <access|decision|fact> [reason] -> 0 to file, 1 refused.
+# A question must name what blocks it, so that decisions are not just passed to a human.
 check_blocker() {
   case "$1" in
     access)

@@ -1,34 +1,16 @@
 #!/bin/sh
-# PreToolUse guard: refuse AskUserQuestion unless THIS SESSION has an interview
-# window open.
-#
-# Prose rules did not hold. An agent mid-change, unsure, reaches for the tool
-# that is right there. This makes that call fail with a message telling it what
-# to do instead, which is the only version that binds.
-#
-# The interview exception is a self-expiring window rather than a flag, because
-# a flag that must be turned off is a flag left on. `interview-window open`
-# stamps a file; this allows the call only while that file is fresh. Forget to
-# close it and it closes itself.
-#
-# The window is keyed on the session id read from the JSON on stdin. It used to
-# be a single file per user, which meant one agent opening an interview granted
-# every other agent on the machine permission to interrupt -- and its `close`
-# revoked a window another agent was relying on. Two agents pursuing two
-# different north stars is the ordinary case.
-#
-# Escape hatch: CLAUDE_ALLOW_INTERRUPT=1 for the case nobody predicted. Set it
-# deliberately, per command -- not exported in a shell profile, which would
-# disable the guard permanently and silently.
+# PreToolUse guard: refuse AskUserQuestion unless this session has an interview
+# window open or is in plan mode.
+# Reads the hook JSON on stdin. Exit: 0 allow · 2 block.
+# Env: CLAUDE_INTERVIEW_WINDOW_DIR, CLAUDE_INTERVIEW_WINDOW_MINUTES (default 30),
+#      CLAUDE_ALLOW_INTERRUPT=1 to bypass (set per command, never in a profile)
 
 WINDOW_DIR=${CLAUDE_INTERVIEW_WINDOW_DIR:-$HOME/.claude/interview-windows}
 MAX_AGE_MIN=${CLAUDE_INTERVIEW_WINDOW_MINUTES:-30}
 
 case "${CLAUDE_ALLOW_INTERRUPT:-}" in 1|true) exit 0 ;; esac
 
-# PreToolUse delivers its context as JSON on stdin. jq if it is here, a narrow
-# sed if not -- a guard that silently stops guarding because jq is missing is
-# the worst of both.
+# jq if present, else sed, so the guard still works without jq.
 INPUT=$(cat 2>/dev/null || true)
 SID=""
 if [ -n "$INPUT" ]; then
@@ -39,28 +21,14 @@ if [ -n "$INPUT" ]; then
     | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
 fi
 
-# Plan mode is the design phase BY CONSTRUCTION: no edit can land while it is
-# active, and the plan harness itself asks questions to settle requirements
-# before any work exists. The message said "once work has started", but the
-# check never detected work -- it was deny-by-default, and nothing opens a
-# window automatically, so the FIRST question of any fresh session was blocked.
-#
-# This cannot reopen the bug the guard exists for. "Agent mid-change, unsure,
-# reaches for the tool" always runs in default / acceptEdits / auto -- never in
-# plan, where there is no change to be mid-way through. And it adds no state: no
-# auto-opened window to be left on, which is the failure the window design
-# deliberately avoids.
-#
-# BOTH SPELLINGS. The hook-development docs give `permission_mode`; live session
-# state uses `permissionMode`. Reading one and guessing wrong fails silently --
-# the hook would keep blocking and look correct -- so it reads either.
+# Plan mode is allowed: no edit can land there, and planning needs questions.
+# Both permission_mode and permissionMode are read.
 MODE=""
 if [ -n "$INPUT" ]; then
   if command -v jq >/dev/null 2>&1; then
     MODE=$(printf '%s' "$INPUT" | jq -r '.permission_mode // .permissionMode // empty' 2>/dev/null || true)
   fi
-  # Two plain expressions, not one with `?`: that is a GNU extension and POSIX
-  # sed reads it as a literal, so `"permission_?mode"` matches nothing at all.
+  # Two expressions, because `?` is not portable in basic sed.
   [ -z "$MODE" ] && MODE=$(printf '%s' "$INPUT" \
     | sed -n 's/.*"permissionMode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
   [ -z "$MODE" ] && MODE=$(printf '%s' "$INPUT" \
@@ -69,14 +37,11 @@ fi
 # Exact match: a mode merely containing "plan" is not plan mode.
 [ "$MODE" = "plan" ] && exit 0
 
-# Fail closed. Without a session id there is no way to tell whose window an open
-# one belongs to, and treating "cannot tell" as "allowed" is exactly the bug
-# that per-session scoping exists to fix.
+# Without a session id no window can be matched, so fail closed.
 if [ -n "$SID" ]; then
   WINDOW="$WINDOW_DIR/$SID"
   if [ -f "$WINDOW" ]; then
-    # find -mmin avoids stat's incompatible flags across GNU and BSD, which is
-    # exactly the sort of thing that breaks on one laptop and not the next.
+    # find -mmin is used because stat flags differ between GNU and BSD.
     if [ -n "$(find "$WINDOW" -mmin "-$MAX_AGE_MIN" 2>/dev/null)" ]; then
       exit 0
     fi

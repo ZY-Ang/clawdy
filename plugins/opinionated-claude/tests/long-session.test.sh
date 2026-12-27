@@ -1,6 +1,5 @@
 #!/bin/sh
-# The Stop hooks run under a 10 s timeout. A long session must neither slow them
-# down nor change their verdict: they judge the current turn only.
+# Tests that a long session neither slows the Stop hooks past their timeout nor changes verdicts.
 #
 #   sh plugins/opinionated-claude/tests/long-session.test.sh
 
@@ -18,7 +17,7 @@ ok()  { ran=$((ran+1)); printf 'ok   %s\n' "$1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"
         return 0; }
 
-# One earlier turn, about 10 KB of small lines, with a Monitor armed in it.
+# One earlier turn of many small lines, with a Monitor armed in it.
 { printf '{"type":"user","message":{"role":"user","content":"carry on"},"sessionId":"s"}\n'
   i=0
   while [ $i -lt 20 ]; do
@@ -30,16 +29,15 @@ bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done, all green."}]},"sessionId":"s"}\n'
 } > "$TMP/block"
 
-# grow <file> <times>  -- double the file in place
+# grow <file> <times>: double the file in place.
 grow() { n=0; while [ $n -lt "$2" ]; do cat "$1" "$1" > "$1.2" && mv "$1.2" "$1"; n=$((n+1)); done; }
 
-# About 90 MB of earlier turns: on the old full-file parse this took 4-9 s per hook.
 cp "$TMP/block" "$TMP/prefix"; grow "$TMP/prefix" 13
 
-# About 800 KB of tool results, for a current turn bigger than the first window.
+# Tool results that make the current turn bigger than the first read window.
 grep tool_result "$TMP/block" > "$TMP/results"; grow "$TMP/results" 7
 
-# final <text> [tool-name] [results-file]  -- the current turn, into $TMP/final
+# final <text> [tool-name] [results-file]: write the current turn to $TMP/final.
 final() {
   { printf '{"type":"user","message":{"content":"go"}}\n'
     if [ -n "${2:-}" ]; then
@@ -50,7 +48,7 @@ final() {
   } > "$TMP/final"
 }
 
-# run <hook> <transcript>  -> "<exit> <whole seconds>"
+# run <hook> <transcript> -> "<exit> <whole seconds>"
 run() {
   s=$(date +%s)
   printf '{"transcript_path":"%s","stop_hook_active":false}' "$2" | sh "$HOOKS/$1" >/dev/null 2>&1
@@ -58,30 +56,28 @@ run() {
   echo "$rc $(( $(date +%s) - s ))"
 }
 
-# check <name> <hook> <want-exit>  -- $TMP/final alone, then after the long prefix
+# check <name> <hook> <want-exit>: run on $TMP/final alone, then after the long prefix.
 check() {
   cp "$TMP/final" "$TMP/small.jsonl"
   cat "$TMP/prefix" "$TMP/final" > "$TMP/long.jsonl"
   set -- "$1" "$2" "$3" $(run "$2" "$TMP/small.jsonl") $(run "$2" "$TMP/long.jsonl")
   if [ "$4" -eq "$3" ] && [ "$6" -eq "$3" ]; then ok "$1: exit $3, short and long session"
   else bad "$1: exit $3, short and long session" "short exit $4, long exit $6"; fi
-  # Whole seconds: 1 or less means under 2 s, a fifth of the timeout.
+  # Timing is in whole seconds, so allow 1.
   if [ "$7" -le 1 ]; then ok "$1: under 2 s on a long session"
   else bad "$1: under 2 s on a long session" "took about ${7}s"; fi
 }
 
 final "Done. Want me to open the PR?";      check "asking blocks"   no-permission-asking 2
 final "Pushed; the PR is open.";            check "asking allows"   no-permission-asking 0
-# The prefix arms a Monitor in every earlier turn; only this turn counts.
 final "Filing both now.";                   check "announced blocks" no-announced-work 2
 final "Filing both now." Monitor;           check "announced allows when armed" no-announced-work 0
 final "Filed #64.";                         check "refs blocks"     no-bare-refs 2
 final "Filed https://github.com/o/r/issues/64."; check "refs allows" no-bare-refs 0
 
-# The armed call sits about 800 KB back, beyond the first window.
 final "Filing both now." Monitor "$TMP/results";      check "announced finds an armed call far back in a big turn" no-announced-work 0
 
-# Only the current turn is read: an unparseable line well before it is never seen.
+# An unparseable line well before the current turn must never be read.
 printf 'not json\n' > "$TMP/corrupt"
 cp "$TMP/block" "$TMP/tail"; grow "$TMP/tail" 6
 judged() {

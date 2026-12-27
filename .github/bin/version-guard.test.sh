@@ -1,10 +1,7 @@
 #!/bin/sh
-# The version guard, against real repositories built for each case.
+# Tests require-version-bump against throwaway repositories.
 #
 #   sh .github/bin/version-guard.test.sh
-#
-# The escape added for a deliberate re-versioning is only safe if the case it
-# was added for passes and the accident it resembles still fails. Both are here.
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -17,7 +14,7 @@ ok()  { ran=$((ran+1)); printf 'ok   %s\n' "$1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"
         return 0; }
 
-# repo <from> <to> <message> -- two commits, a version move, a changed file
+# repo <from> <to> <message>: two commits, a version move and a changed file
 repo() {
   rm -rf "$TMP/r"; mkdir -p "$TMP/r/plugins/x/.claude-plugin"
   ( cd "$TMP/r" && git init -q .
@@ -47,13 +44,13 @@ Version-Reset: x"
 case "$(out)" in *"reset, declared"*) ok "and says it was declared, not silently allowed" ;;
   *) bad "reports the reset" "$(out)" ;; esac
 
-# The escape must be scoped to the plugin named, or it is a blanket bypass.
+# The reset must apply only to the plugin named.
 repo 1.8.0 0.8.0 "back under 1.0
 
 Version-Reset: something-else"
 [ "$(rc)" -eq 1 ] && ok "a reset declared for ANOTHER plugin does not apply" || bad "reset is scoped" "$(out)"
 
-# 0.9.0 -> 0.10.0 is the pair a lexicographic compare gets backwards.
+# A lexicographic compare gets 0.9.0 -> 0.10.0 backwards.
 repo 0.9.0 0.10.0 "double-digit minor"
 [ "$(rc)" -eq 0 ] && ok "0.10.0 reads as higher than 0.9.0, not lower" || bad "sort -V ordering" "$(out)"
 

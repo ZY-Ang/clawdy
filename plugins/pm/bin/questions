@@ -1,21 +1,18 @@
 #!/bin/sh
-# Questions written to disk — what is open, what a human answered, what has gone
-# stale, and getting rid of the rest.
-#
+# List, answer, close, prune and sync the questions written to disk.
 #   questions                       # open ones, newest first
 #   questions --stale 7d            # open and older than that
 #   questions --all                 # every note, whatever its status
 #   questions answer <id> "<text>"  # record what the human said, and close it
 #   questions close  <id> [--reason superseded|irrelevant|obsolete|answered]
 #   questions prune  --older-than 30d   # delete closed/answered ones only
-#   questions sync                  # file the unsent ones to GitHub
+#   questions sync [--repo o/n]     # file the unsent ones in the tracker
 #   questions name   "<name>"       # label this session in listings
 #   questions show   <id>
-#
-# Notes are grouped by session, since several agents run at once and a flat
-# folder of them stops being readable quickly.
-#
-# Exit: 0 nothing needs attention · 1 something is open or unsent · 2 usage error.
+# <id> may be <session>/<id> when two notes share an id.
+# Env:  PM_REPO
+# Exit: 0 done, or nothing listed · 1 notes were listed, or a sync did not send
+#       2 usage, or no single note with that id
 
 set -eu
 
@@ -25,12 +22,10 @@ PM_LIB=$HERE/../lib
 . "$PM_LIB/load-provider.sh"
 pm_load_provider || exit 2
 
-usage() { sed -n '2,20p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,15p' "$0"; exit "${1:-0}"; }
 
-# --- helpers -----------------------------------------------------------------
 now=$(date +%s)
 
-# to_seconds 7d | 30d | 12h | 90
 to_seconds() {
   case "$1" in
     *d) echo $(( ${1%d} * 86400 )) ;;
@@ -41,8 +36,7 @@ to_seconds() {
   esac
 }
 
-# Seconds since a note was asked. date -d is GNU and -j -f is BSD, so neither is
-# portable; the file's own mtime is close enough and works everywhere.
+# Age comes from mtime, because date parsing differs between GNU and BSD.
 age_of() { f=$1; m=$(ls -l --time-style=+%s "$f" 2>/dev/null | awk '{print $6}'); [ -n "${m:-}" ] || m=$now; echo $(( now - m )); }
 human_age() {
   d=$(( $1 / 86400 )); h=$(( ($1 % 86400) / 3600 ))
@@ -50,20 +44,9 @@ human_age() {
 }
 
 all_notes() { find "$QUESTIONS_DIR" -name '*.md' -type f 2>/dev/null | sort -r; }
-# Every match, not the first. A short id is short enough to collide -- 11 ids
-# were duplicated across 215 notes on the store this was written for -- and
-# returning whichever session UUID happens to sort first resolves silently to
-# the wrong note. Better minting makes that rare; it cannot make it impossible,
-# so the caller is told rather than guessed at.
-#
-# `<session>/<id>` narrows an ambiguous one, where <session> is the directory's
-# UUID or its display name. The refusal below has always told callers to "name
-# the session directory" -- and until this existed, nothing implemented that, so
-# a duplicated note could not be shown, answered or closed at all. Refusing was
-# right; advising a form that did not exist turned a wrong answer into a dead
-# end.
-#
-# Exit 0 one match (path on stdout) - 1 none - 3 several (paths on stdout).
+# Every match is returned, since short ids can collide.
+# <session> is the directory name or its display name.
+# Exit 0 one match (path on stdout), 1 none, 3 several (paths on stdout).
 find_note() {
   _want=$1; _sess=""
   case "$_want" in
@@ -87,14 +70,8 @@ find_note() {
   esac
 }
 
-# The message every caller of find_note gives when it did not resolve to one.
-# Written once: three call sites said "no note with id" for BOTH outcomes, which
-# is how an ambiguous id would have read as a missing one.
 note_lookup_failed() {  # <rc> <id> <what find_note printed>
   if [ "$1" = 3 ]; then
-    # printf '%s\n', not '%s': without the trailing newline wc counts one
-    # fewer line than there are paths, so two matches announced themselves as
-    # one and then listed two.
     printf 'questions: id %s is ambiguous -- %s notes carry it:\n' \
       "$2" "$(printf '%s\n' "$3" | wc -l | tr -d ' ')" >&2
     printf '%s\n' "$3" | sed 's|.*/questions/|  |' >&2
@@ -107,7 +84,6 @@ note_lookup_failed() {  # <rc> <id> <what find_note printed>
 }
 titleof() { sed -n '1s/^# //p' "$1" 2>/dev/null; }
 statusof() { s=$(get_field "$1" status); [ -n "$s" ] || s=open; printf '%s' "$s"; }
-# The session's display name, or the topic of its oldest note as a fallback.
 label_for_dir() {
   if [ -f "$1/.name" ]; then cat "$1/.name"
   else
@@ -116,7 +92,6 @@ label_for_dir() {
   fi
 }
 
-# --- parse -------------------------------------------------------------------
 CMD=list
 case "${1:-}" in
   answer|close|prune|sync|show|name|list) CMD=$1; shift ;;
@@ -143,7 +118,6 @@ done
 [ -d "$QUESTIONS_DIR" ] || { echo "No notes yet."; exit 0; }
 
 case "$CMD" in
-# -----------------------------------------------------------------------------
 list)
   open=0 unsent=0 total=0 shown=0
   for d in "$QUESTIONS_DIR"/*/; do
@@ -155,7 +129,6 @@ list)
       st=$(statusof "$f"); a=$(age_of "$f")
       [ "$st" = open ] && open=$((open + 1))
       [ "$(get_field "$f" filed)" = "no" ] && unsent=$((unsent + 1))
-      # Default view is what still needs something: open notes only.
       if [ "$ALL" -eq 0 ]; then
         [ "$st" = open ] || continue
         [ -n "$STALE" ] && [ "$a" -lt "$STALE" ] && continue
@@ -169,9 +142,7 @@ list)
   [ "$total" -eq 0 ] && { echo "No notes yet."; exit 0; }
   [ "$shown" -eq 0 ] && { printf 'Nothing open. %s note(s) on disk.\n' "$total"; exit 0; }
   printf '\n%s open, %s unsent, %s total.\n' "$open" "$unsent" "$total"
-  # Three open questions in one session is not diligence, it is a stall. Filing
-  # was made cheap on purpose, so the only thing stopping "file everything,
-  # decide nothing" is that the count is visible.
+  # A visible count discourages filing questions instead of deciding.
   _mine=$(find "$(q_dir)" -name '*.md' -type f 2>/dev/null \
           | xargs grep -l '^- kind: question$' 2>/dev/null \
           | xargs grep -l '^- status: open$' 2>/dev/null | wc -l | tr -d ' ')
@@ -181,10 +152,6 @@ list)
     printf 'That is a stalling pattern, not a careful one. For each, ask whether you\n'
     printf 'could act and undo it -- if so, act, and say which reading you took.\n'
   fi
-  # Tasks are legitimately more numerous than questions, so the bar is higher --
-  # but unbounded is how a tracker reaches three figures one reasonable issue at
-  # a time. The count is the only thing that shows the pattern; each entry looks
-  # justified on its own.
   _tasks=$(find "$(q_dir)" -name '*.md' -type f 2>/dev/null \
            | xargs grep -l '^- kind: task$' 2>/dev/null \
            | xargs grep -l '^- status: open$' 2>/dev/null | wc -l | tr -d ' ')
@@ -200,12 +167,10 @@ list)
   exit 1
   ;;
 
-# -----------------------------------------------------------------------------
 answer)
   [ -n "$ID" ] && [ -n "$TEXT" ] || { echo 'questions: usage: questions answer <id> "<text>"' >&2; exit 2; }
   f=$(find_note "$ID") || { note_lookup_failed "$?" "$ID" "$f"; exit 2; }
-  # The answer is appended to the note itself rather than stored beside it, so
-  # the question and what came back are one artefact and cannot drift apart.
+  # Appended to the note so question and answer cannot drift apart.
   printf '\n## Answer\n\n_recorded %s_\n\n%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$TEXT" >> "$f"
   set_field "$f" status answered
   set_field "$f" answered-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
@@ -222,20 +187,17 @@ close)
   printf 'Closed %s (%s): %s\n' "$ID" "$REASON" "$(titleof "$f")"
   ;;
 
-# -----------------------------------------------------------------------------
 prune)
   [ -n "$OLDER" ] || { echo "questions: prune needs --older-than, e.g. 30d" >&2; exit 2; }
   gone=0 kept_open=0
   _nl=$(mktemp); all_notes > "$_nl"
   while IFS= read -r f; do
     st=$(statusof "$f")
-    # An open question is never pruned, however old. Age is what makes an
-    # unanswered question worth looking at, not what makes it disposable.
+    # An open question is never pruned, however old.
     if [ "$st" = open ]; then kept_open=$((kept_open + 1)); continue; fi
     [ "$(age_of "$f")" -ge "$OLDER" ] || continue
     rm -f "$f" && gone=$((gone + 1))
   done < "$_nl"; rm -f "$_nl"
-  # Tidy up session directories that are now empty; leave the named ones alone.
   for d in "$QUESTIONS_DIR"/*/; do
     [ -d "$d" ] || continue
     [ -z "$(find "$d" -name '*.md' -type f 2>/dev/null)" ] && rm -rf "$d" 2>/dev/null || true
@@ -243,7 +205,6 @@ prune)
   printf 'Pruned %s closed/answered note(s). Kept %s open one(s), whatever their age.\n' "$gone" "$kept_open"
   ;;
 
-# -----------------------------------------------------------------------------
 sync)
   provider_available || { echo "questions: $(provider_name) is not available; nothing can be synced yet" >&2; exit 1; }
   sent=0 failed=0
@@ -253,32 +214,22 @@ sync)
     title=$(titleof "$f"); kind=$(get_field "$f" kind); [ -n "$kind" ] || kind=task
     body=$(sed -n '/^---$/,$p' "$f" | sed '1d')
     set -- "$kind" "$title" --body -
-    # Replay the axes the note was created with, so a synced issue is ranked the
-    # same as one that reached the tracker first time. Notes written before the
-    # axes existed simply have none, and REFILE lets those through unaxed rather
-    # than stranding them.
+    # Replay the note's axes so it is ranked as if filed first time.
     for _ax in priority urgency size severity area agent; do
       _v=$(get_field "$f" "$_ax")
       [ -n "$_v" ] && [ "$_v" != "-" ] && set -- "$@" "--$_ax" "$_v"
     done
     [ "$(get_field "$f" needs-human)" = yes ] && [ "$kind" = task ] && set -- "$@" --needs-human
-    # The note already knows where it belongs. persist_question recorded the
-    # origin at ASK time; without this, sync sent the issue wherever the shell
-    # was standing at SYNC time and then stamped the note `filed:` with that
-    # wrong URL, so it could never be re-sent to the right place. An explicit
-    # --repo still wins, because re-homing a note is a real thing to want.
+    # Use the repo recorded at ask time, not the current directory. --repo wins.
     _dest=$REPO
     if [ -z "$_dest" ]; then
       _url=$(get_field "$f" repo)
-      # owner/name from either remote spelling, keeping any subgroup path.
       [ -n "$_url" ] && _dest=$(printf '%s' "$_url" \
         | sed -e 's|\.git$||' -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]*/||' -e 's|^.*:||')
-      # A local path is not a repository name; leave those to cwd inference.
       case "$_dest" in /*|.*) _dest="" ;; esac
     fi
     [ -n "$_dest" ] && set -- "$@" --repo "$_dest"
-        # REFILE bypasses the one-door gate: this note was shaped when it was
-    # created, and re-sending it must not be re-litigated.
+    # REFILE skips file-issue's refusal of free-text questions for this existing note.
     if url=$(printf '%s' "$body" | CLAUDE_QUESTIONS_NO_PERSIST=1 CLAUDE_ISSUE_REFILE=1 \
              "$HERE/file-issue" "$@" 2>/dev/null); then
       printf '  sent  %s\n        %s\n' "$title" "$url"
@@ -292,7 +243,6 @@ sync)
   [ "$failed" -eq 0 ]
   ;;
 
-# -----------------------------------------------------------------------------
 name)
   [ -n "$ID" ] || { echo 'questions: usage: questions name "<name>"' >&2; exit 2; }
   d=$(q_dir); mkdir -p "$d"

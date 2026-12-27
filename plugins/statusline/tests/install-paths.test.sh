@@ -1,6 +1,5 @@
 #!/bin/sh
-# --project must anchor to the repository root, and must not bake one person's
-# home directory into a file that gets committed.
+# Tests that --project writes at the repository root and commits no absolute home path.
 #
 #   sh plugins/statusline/tests/install-paths.test.sh
 set -u
@@ -20,9 +19,6 @@ bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-
 mkproj() { rm -rf "$TMP/p" "$TMP/home"; mkdir -p "$TMP/p/deep/sub" "$TMP/home"
            ( cd "$TMP/p" && git init -q . ) >/dev/null 2>&1; }
 
-# --- run from a SUBDIRECTORY, which is the ordinary case ----------------------
-# Both wrote relative paths, so from a subdirectory they created files Claude
-# Code never reads: a silent no-op that looked like a successful install.
 mkproj
 ( cd "$TMP/p/deep/sub" && HOME="$TMP/home" sh "$OC" --project ) >/dev/null 2>&1
 [ -f "$TMP/p/CLAUDE.md" ] && ok "opinionated-claude writes to the repo root" \
@@ -34,7 +30,6 @@ mkproj
 [ -f "$TMP/p/.claude/settings.json" ] && ok "statusline writes settings to the repo root" \
   || bad "statusline settings at the root" "$(find "$TMP/p" -name settings.json | head -1)"
 
-# --- the committed file must not name one machine ----------------------------
 cmd=$(jq -r '.statusLine.command' "$TMP/p/.claude/settings.json" 2>/dev/null)
 case "$cmd" in
   /*) bad "the project command must not be an absolute path" "$cmd" ;;
@@ -48,7 +43,6 @@ esac
 [ -x "$TMP/p/.claude/statusline.sh" ] && ok "the script itself lands inside the project" \
   || bad "script inside the project" "not at $TMP/p/.claude/statusline.sh"
 
-# --- user scope is unchanged --------------------------------------------------
 rm -rf "$TMP/home2"; mkdir -p "$TMP/home2"
 ( cd "$TMP" && HOME="$TMP/home2" sh "$SL" ) >/dev/null 2>&1
 ucmd=$(jq -r '.statusLine.command' "$TMP/home2/.claude/settings.json" 2>/dev/null)
@@ -57,8 +51,7 @@ case "$ucmd" in
   *) bad "user scope unchanged" "$ucmd" ;;
 esac
 
-# --- outside a repository, --project must refuse -----------------------------
-# Guessing a root would put the file somewhere arbitrary, which is the bug.
+# Outside a repository, --project must refuse rather than guess a root.
 rm -rf "$TMP/norepo"; mkdir -p "$TMP/norepo"
 ( cd "$TMP/norepo" && HOME="$TMP/home" sh "$OC" --project ) >/dev/null 2>&1
 [ $? -ne 0 ] && ok "opinionated-claude --project refuses outside a repository" \

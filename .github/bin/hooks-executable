@@ -1,27 +1,14 @@
 #!/bin/sh
-# Every hook a hooks.json names must be executable IN THE INDEX.
-#
-# Claude Code runs a hook by path, not through `sh`, so a file committed 100644
-# cannot run at all. The mode travels in the index, so it survives clone and
-# reaches every install -- and a guard that never fires is indistinguishable
-# from a guard with nothing to catch. Two shipped that way and neither had ever
-# executed since release.
-#
-# Checked against `git ls-files -s`, not the working tree: a filesystem that
-# reports everything as 0777 (a network share, a mounted volume) hides it
-# locally while the committed mode stays wrong.
+# Check that every hook a hooks.json names is executable in the git index, since hooks run by path.
+# The index is checked because some filesystems report every file as executable.
 #
 #   sh .github/bin/hooks-executable
+# Exits 1 on a bad hook, 2 if it found no hooks to check.
 set -u
 fail=0
 checked=0
 
-# Anchored to the repository this script SHIPS IN, not the caller's directory
-# and not `git rev-parse` -- which would resolve to whichever repo the caller
-# happened to be standing in. All of these globbed `plugins/*/...` relative to
-# cwd, so running one from anywhere else printed its success line having
-# examined zero files: the exact failure these guards exist to catch, in the
-# guards themselves.
+# Anchor to this script's repository, not the caller's directory or their git checkout.
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)" || exit 2
 
 for cfg in plugins/*/hooks/hooks.json; do
@@ -42,8 +29,6 @@ for cfg in plugins/*/hooks/hooks.json; do
     esac
   done
 done
-# A run that examined nothing is not a pass. Before this was anchored, calling
-# it from another directory printed the success line having found no hooks.
 [ "$checked" -eq 0 ] && [ "$fail" -eq 0 ] && {
   echo "hooks-executable: found no hooks to check — that is a broken run, not a clean one"
   exit 2; }

@@ -1,40 +1,17 @@
 #!/bin/sh
-# Reply on a GitHub issue or PR thread, marked as agent-authored.
-#
+# Reply on an issue or PR thread, marked as agent-authored.
 #   reply-issue 42 "Fixed in abc1234 — the retry now backs off." --clears
 #   reply-issue 42 "Still digging, here is what I found" --keeps "still need the DNS record"
 #   reply-issue 42 --body -            # read the body from stdin
 #   reply-issue 42 "..." --repo owner/name --dry-run
-#
-# On an issue labelled `needs-human`, exactly one of --clears / --keeps is
-# REQUIRED. That label answers one question -- is a person still waited on? --
-# and replying without answering it is what leaves a question sitting in the
-# queue after it was already answered.
-#
-#   --clears        answered and acted on, but the issue is still worth tracking
-#                   as ordinary work. The label comes off; the issue stays open.
-#   --closes        answered and no longer needed at all. Label off, issue closed.
-#                   Takes --as completed|not-planned|duplicate; "done" and
-#                   "superseded" and "won't do" read very differently in a
-#                   backlog six weeks later, and GitHub records the difference.
-#   --keeps "<why>" a person is still needed, and this says what for. The label
-#                   stays, and the reason is appended so the thread says why.
-#
-# Deliberately not automatic. Whether the answer was enough is a judgement only
-# the agent replying can make -- an acknowledgement, a partial answer and a
-# follow-up question all look the same from outside. What is enforced is that
-# the judgement gets made, not which way it goes.
-#
-# Every reply carries the agent mark. That is not decoration: on GitHub an agent
-# posts through the human's own token, so author alone cannot distinguish the
-# two, and `check-replies` reads the mark to decide whether a question is still
-# waiting on a person or has been answered.
-#
-# Marking is automatic and cannot be forgotten. It is added when missing rather
-# than demanded -- a guard that rejects the call teaches agents to route around
-# it, and posting straight through `gh` is always one keystroke away.
-#
-# Requires: gh, authenticated.
+# On a `needs-human` issue one of these is required:
+#   --clears        answered; remove the label and leave the issue open
+#   --closes        no longer needed; remove the label and close it
+#                   (--as completed|not-planned|duplicate)
+#   --keeps "<why>" still waiting on a person; the reason is added to the reply
+# The agent mark is added automatically; check-replies relies on it.
+# Env:  PM_REPO, REPLY_ISSUE_FAKE_LABEL (with --dry-run, act as if labelled)
+# Exit: 0 posted · 1 posted, but the label or close failed · 2 usage, refused, or not posted
 
 set -eu
 
@@ -44,7 +21,7 @@ PM_LIB=$LIB
 . "$PM_LIB/load-provider.sh"
 pm_load_provider || exit 2
 
-usage() { sed -n '2,17p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,14p' "$0"; exit "${1:-0}"; }
 
 [ $# -ge 1 ] || usage 2
 case "$1" in -h|--help) usage 0 ;; esac
@@ -70,8 +47,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Stdin is read only when asked for. An agent's stdin is not a terminal, so
-# reading it opportunistically hangs forever with nothing reporting why.
+# stdin is read only with --body -, because an implicit read can hang an agent forever.
 if [ "$BODY" = "-" ]; then BODY=$(cat); fi
 [ -n "$BODY" ] || { echo "reply-issue: a body is required" >&2; exit 2; }
 
@@ -87,12 +63,9 @@ if [ "$CLEARS" -eq 1 ] && [ -n "$KEEPS" ]; then
   echo "reply-issue: --clears/--closes and --keeps are mutually exclusive" >&2; exit 2
 fi
 
-# Does this issue actually carry the label? Asking is cheaper than guessing, and
-# on an issue that never had it neither flag should be demanded.
+# Neither flag is demanded unless the issue carries the label.
 HAS_LABEL=0
 if [ "$DRY" -eq 1 ]; then
-  # In a dry run there is nothing to query, so honour whatever was declared and
-  # let the flag combination itself be what is exercised.
   [ -n "${REPLY_ISSUE_FAKE_LABEL:-}" ] && HAS_LABEL=1
 elif provider_available; then
   if provider_issue_labels "$NUMBER" "$REPO" | grep -qx 'needs-human'; then HAS_LABEL=1; fi
@@ -115,8 +88,6 @@ if [ "$HAS_LABEL" -eq 1 ] && [ "$CLEARS" -eq 0 ] && [ -z "$KEEPS" ]; then
   exit 2
 fi
 
-# The reason goes in the reply, not just in a flag: a thread that says why it is
-# still blocked can be answered; a bare label cannot.
 [ -n "$KEEPS" ] && BODY="$BODY
 
 **Still needs you:** $KEEPS"
@@ -131,28 +102,13 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 provider_available || { echo "reply-issue: $(provider_name) is not available" >&2; exit 2; }
-# On GitHub this works on pull requests too, since a PR is modelled as an issue.
-# A backend where they are separate objects has to say so in its own provider.
 provider_comment "$NUMBER" "$BODY" "$REPO" || {
   echo "reply-issue: the comment did not post" >&2
   [ -n "${PROVIDER_ERR:-}" ] && printf '%s\n' "$PROVIDER_ERR" | sed 's/^/  /' >&2
   exit 2
 }
 
-# Label last: a failed comment must not leave the issue looking unblocked when
-# nothing was actually said. Comment, then label, then close -- that order is
-# load-bearing and survives the flattening below.
-#
-# The close used to be nested INSIDE this block, two levels deep. --closes sets
-# both CLOSES and CLEARS, so on an issue without needs-human the outer condition
-# was false and BOTH statements were skipped: the comment posted, the issue
-# stayed open, nothing printed, and it exited 0. The flag was accepted and did
-# nothing. See #59.
-#
-# The nesting encoded "clearing the label is a precondition for closing", which
-# is true only for the needs-human workflow this block was written for. --closes
-# is documented as two independent effects -- label off, issue closed -- and an
-# issue that never had the label needs only the second.
+# Comment, then label, then close, so a failed comment changes nothing else.
 if [ "$CLEARS" -eq 1 ] && [ "$HAS_LABEL" -eq 1 ]; then
   if provider_label "$NUMBER" needs-human remove "$REPO"; then
     printf 'Removed needs-human from #%s — nobody is waited on now.\n' "$NUMBER"
@@ -164,12 +120,8 @@ if [ "$CLEARS" -eq 1 ] && [ "$HAS_LABEL" -eq 1 ]; then
   fi
 fi
 
-# Depends on the FLAG, not on the label.
+# Keyed on the flag, so --closes also works on an issue that never had the label.
 if [ "$CLOSES" -eq 1 ]; then
-  # Passed through as written. Translating to the backend's spelling belongs in
-  # the provider: this used to send `not_planned`, gh wants `not planned`, the
-  # call was rejected, the fallback closed it with no reason at all -- and this
-  # line then printed the reason it had failed to set.
   PROVIDER_CLOSE_REASON_APPLIED=0
   if provider_close_issue "$NUMBER" "$CLOSE_AS" "$REPO"; then
     if [ "${PROVIDER_CLOSE_REASON_APPLIED:-0}" = 1 ]; then

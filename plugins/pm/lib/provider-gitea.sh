@@ -1,13 +1,7 @@
-# The Gitea provider, through Gitea's web API ($GITEA_URL/api/v1) with curl and jq.
-#
+# The Gitea provider, through the web API with curl and jq. Forgejo is not claimed.
 #   GITEA_URL    base URL of the instance, e.g. https://gitea.com
 #   GITEA_TOKEN  an access token with issue and repository scope
-#
-# curl and jq rather than a Gitea CLI: pm already needs jq, and a CLI would be
-# one more dependency. Gitea only; Forgejo is not claimed.
-#
-# Every API read goes to a temp file, never through $( ): a subshell would drop
-# the PROVIDER_ERR it set.
+# API reads go to a temp file, never $( ), because a subshell drops PROVIDER_ERR.
 
 PROVIDER_ERR=""
 
@@ -45,8 +39,7 @@ _gitea_api() {
 }
 
 # _gitea_list <path> <cap> <outfile> [<jq-filter>] -- every page into one array.
-# Stops on an empty page, not a short one: the server caps page size at its own
-# MAX_RESPONSE_ITEMS, so a short page does not mean the last page.
+# Stops on an empty page because the server may cap page size below what was asked.
 _gitea_list() {
   _lp=$1; _lcap=$2; _lout=$3; _lf=${4:-.}
   case "$_lp" in *\?*) _ls='&' ;; *) _ls='?' ;; esac
@@ -107,9 +100,8 @@ def comments: [ .[] | { author: { login: (.user.login // "") }, body: (.body // 
                         createdAt: (.created_at | utc), id: .id } ] | sort_by(.createdAt, .id);
 '
 
-# _gitea_label_ids <name>... -- sets PM_GITEA_IDS to a JSON array of the label
-# ids in PM_GITEA_REPO, then its org's. Ids go as JSON numbers: Gitea reads a
-# quoted id as a label NAME and silently drops it.
+# _gitea_label_ids <name>... -- sets PM_GITEA_IDS to label ids from the repo, then its org.
+# Ids must be JSON numbers: Gitea reads a quoted id as a label name and drops it.
 _gitea_label_ids() {
   PM_GITEA_IDS='[]'
   [ $# -gt 0 ] || return 0
@@ -131,8 +123,8 @@ _gitea_label_ids() {
   PM_GITEA_IDS=$_gids
 }
 
-# _gitea_blockers <n> <outfile> -- blocker numbers of n, one per line. Same repo
-# only: a cross-repo index would read as a local issue.
+# _gitea_blockers <n> <outfile> -- blocker numbers of n, one per line.
+# Same repo only, since a cross-repo index would read as a local issue.
 _gitea_blockers() {
   _bf=$(mktemp) || { PROVIDER_ERR="could not create a temp file"; return 1; }
   _gitea_list "repos/$PM_GITEA_REPO/issues/$1/dependencies" 100000 "$_bf" || { rm -f "$_bf"; return 1; }
@@ -174,8 +166,7 @@ provider_supports_deps() {
 }
 
 # provider_issues <repo> -> open issues, normalised.
-# blockedBy is read per issue when the repo has dependencies on. Comments are
-# read only for needs-human issues, the one place the queue looks at them.
+# Comments are read only for needs-human issues.
 provider_issues() {
   _gitea_repo "${1:-}" || return 1
   _gitea_limit 500 || return 1
@@ -234,8 +225,7 @@ provider_comment() {
   return $_crc
 }
 
-# $3 is add|remove. The add checks the label list Gitea returns, because Gitea
-# silently skips an id it does not know.
+# $3 is add|remove. The add is verified because Gitea silently skips an unknown id.
 provider_label() {
   _n=${1:?}; _label=${2:?}; _op=${3:?}
   case "$_op" in add|remove) ;; *) return 2 ;; esac
@@ -355,8 +345,7 @@ provider_pr_activity() {
 }
 
 # provider_needs_human <repo> -> [{number, title, comments oldest first}].
-# Filtered here as well as in the query: Gitea drops an unknown label name from
-# the filter and then returns every open issue.
+# Filtered again because Gitea ignores an unknown label and returns every open issue.
 provider_needs_human() {
   _gitea_repo "${1:-}" || return 2
   _gitea_limit 100 || return 2
@@ -377,8 +366,7 @@ provider_needs_human() {
   [ "$_hrc" -eq 0 ] || return 2
 }
 
-# The dependency body takes the issue index, so the "id" is the number, looked
-# up so that a missing issue fails here rather than in the link.
+# The dependency body takes the issue number, looked up so a missing issue fails here.
 provider_issue_id() {
   _n=${1:?}
   _gitea_repo "${2:-}" || return 1
@@ -400,9 +388,8 @@ provider_blocked_by() {
   rm -f "$_bb"
 }
 
-# _gitea_edge <POST|DELETE> <n> <blocker> -- write the edge, then read it back
-# rather than trusting the response. The body names the blocker's repo: Gitea
-# reads an IssueMeta without owner/repo as a cross-repo reference.
+# _gitea_edge <POST|DELETE> <n> <blocker> -- write the edge, then read it back.
+# The body names the repo, or Gitea reads it as a cross-repo reference.
 _gitea_edge() {
   case "$3" in ''|*[!0-9]*) PROVIDER_ERR="blocker must be an issue number, got: $3"; return 1 ;; esac
   _db=$(mktemp) && _dk=$(mktemp) || { PROVIDER_ERR="could not create a temp file"; return 1; }

@@ -1,6 +1,5 @@
 #!/bin/sh
-# Stand-in for curl in the Gitea suites. Serves canned responses by method and
-# URL, and logs every request so a test can assert what went over the wire.
+# Stand-in for curl in the Gitea suites: canned responses by method and URL, every request logged.
 #
 #   $STUB_DIR/routes   one per line: METHOD URL HTTP-CODE BODY-FILE
 #                      (code 000 = could not connect, curl exits 7;

@@ -1,17 +1,9 @@
 #!/bin/bash
-# Wire the statusline into settings.json, robustly.
-#
-# Installing the plugin is not enough on its own: a plugin's bin/ goes on the
-# Bash tool's PATH, but the statusline is a separate process Claude Code spawns,
-# and it does not inherit that. So `"command": "claude-statusline"` never
-# resolves. This copies the script somewhere stable and writes an absolute path.
+# Copy the statusline script somewhere stable and point settings.json at it.
+# A plugin's bin/ is not on the statusline process's PATH, and the plugin cache can move.
 #
 #   claude-statusline-install            # user scope, ~/.claude/settings.json
 #   claude-statusline-install --project  # this repo's .claude/settings.json
-#
-# The copy is deliberate. Pointing settings.json into the plugin cache breaks
-# the day the marketplace is removed or the layout changes; a copy under
-# ~/.claude keeps working and is yours to edit.
 
 set -eu
 
@@ -20,20 +12,13 @@ DEST="$HOME/.claude/statusline.sh"
 
 SETTINGS="$HOME/.claude/settings.json"
 if [ "${1:-}" = "--project" ]; then
-  # Anchored to the repository root. `.claude/settings.json` is relative, so
-  # running this from a subdirectory wrote a settings file Claude Code never
-  # reads -- a silent no-op that looked like a successful install.
+  # Anchor to the repository root, or a subdirectory run writes a file Claude Code never reads.
   ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
     echo "error: --project needs a git repository; run it inside one" >&2; exit 2; }
   SETTINGS="$ROOT/.claude/settings.json"
-  # And the script goes INTO the project. A project settings.json is the kind of
-  # file that gets committed, so an absolute path into one person's home
-  # directory is inert for every teammate and every CI runner.
+  # Copy the script into the project, because a committed settings.json cannot point into one home directory.
   DEST="$ROOT/.claude/statusline.sh"
-  # Written into settings.json as a RELATIVE path. The file is committed, so an
-  # absolute one names a directory that exists on exactly one machine -- inert
-  # for every teammate and every CI runner. Claude Code runs the statusline
-  # command with the project root as its working directory.
+  # Relative because the file is committed; Claude Code runs the command from the project root.
   CMD=".claude/statusline.sh"
 fi
 

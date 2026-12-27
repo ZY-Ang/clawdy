@@ -1,9 +1,7 @@
 #!/bin/sh
-# "Has a human replied?" decided by the agent mark, not by the author -- on
-# GitHub the agent posts through the human's token, so every comment shares an
-# author and the mark is the only signal.
+# check-replies tells a human reply by the agent mark, since on GitHub both share an author.
 #
-#   sh plugins/pm/tests/check-replies.test.sh
+# sh plugins/pm/tests/check-replies.test.sh
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -16,15 +14,13 @@ M='🤖'
 fails=0 ran=0
 ok()  { ran=$((ran+1)); printf 'ok   %s\n' "$1"; }
 bad() { ran=$((ran+1)); fails=$((fails+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"
-        # Always succeed: `cond && bad "x" || ok "x"` runs BOTH branches when
-        # bad's last command fails, which it does whenever $2 is absent.
+        # Return 0 so that `cond && bad x || ok x` never runs both branches.
         return 0; }
 
 run() { CHECK_REPLIES_JSON="$TMP/$1.json" sh "$BIN" ${2:-}; }
 rcof() { CHECK_REPLIES_JSON="$TMP/$1.json" sh "$BIN" ${2:-} >/dev/null 2>&1; echo $?; }
 
-# Every comment carries the SAME author, deliberately: that is the real shape,
-# and a test that varied it could pass while the tool read the wrong field.
+# Every comment has the same author on purpose.
 mk() { cat > "$TMP/$1.json"; }
 
 mk answered <<EOF
@@ -47,8 +43,7 @@ mk nocomments <<'EOF'
 EOF
 [ "$(rcof nocomments)" -eq 1 ] && ok "no comments at all -> waiting" || bad "no comments -> waiting"
 
-# The case a naive "any unmarked comment" check gets wrong: the human answered,
-# the agent asked a follow-up, so the ball is back with the person.
+# An agent follow-up after a human reply puts the question back with the human.
 mk agentlast <<EOF
 [{"number":10,"title":"Ambiguous answer","updatedAt":"2026-08-19T00:00:00Z","comments":[
   {"author":{"login":"ZY-Ang"},"body":"$M\n\nQuestion?"},
@@ -58,7 +53,7 @@ EOF
 [ "$(rcof agentlast)" -eq 1 ] && ok "agent replied after the human -> still waiting" \
   || bad "agent replied after the human -> still waiting" "an 'any unmarked comment' check fails here"
 
-# Mixed: one answered, one not. Exit 0 because there IS work to pick up.
+# Exit 0 because one issue has been answered.
 mk mixed <<EOF
 [{"number":11,"title":"Answered one","updatedAt":"2026-08-19T00:00:00Z","comments":[
   {"author":{"login":"ZY-Ang"},"body":"$M\n\nQ?"},{"author":{"login":"ZY-Ang"},"body":"Do it."}]},
@@ -72,7 +67,6 @@ case "$out" in *\#12*) bad "does not list the unanswered one" "$out" ;; *) ok "d
 case "$(run mixed --all)" in *\#12*) ok "--all does list it" ;; *) bad "--all does list it" ;; esac
 [ "$(run mixed --quiet)" = "11" ] && ok "--quiet prints just the number" || bad "--quiet prints just the number" "$(run mixed --quiet)"
 
-# A title with spaces must survive the split.
 mk spaces <<EOF
 [{"number":13,"title":"a title with several spaces in it","updatedAt":"2026-08-19T00:00:00Z","comments":[
   {"author":{"login":"ZY-Ang"},"body":"$M\n\nQ?"},{"author":{"login":"ZY-Ang"},"body":"go"}]}]
@@ -80,13 +74,11 @@ EOF
 case "$(run spaces)" in *"a title with several spaces in it"*) ok "titles with spaces survive" ;;
   *) bad "titles with spaces survive" "$(run spaces)" ;; esac
 
-# Nothing at all is not an error, it is just nothing to do.
 mk empty <<'EOF'
 []
 EOF
 [ "$(rcof empty)" -eq 1 ] && ok "empty list -> exit 1, not an error" || bad "empty list -> exit 1"
 
-# Unparseable input must never look like "nothing to do".
 echo 'not json' > "$TMP/broken.json"
 [ "$(rcof broken)" -eq 2 ] && ok "unparseable -> exit 2, never mistaken for answered" || bad "unparseable -> exit 2"
 
