@@ -1,7 +1,7 @@
 {
   "name": "handoff",
   "description": "Write a handoff document that lets a fresh session resume work, including what already failed.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "ZY-Ang"
   },

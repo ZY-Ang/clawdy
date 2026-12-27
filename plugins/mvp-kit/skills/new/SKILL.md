@@ -10,7 +10,7 @@ generator already does.
 
 ## 1. Four questions
 
-Ask with `AskUserQuestion`, one at a time, each with a recommended default. Stop as soon as the answers
+Ask with your question tool (`AskUserQuestion` or `ask_question`), one at a time, each with a recommended default. Stop as soon as the answers
 decide a stack, and skip any the user already answered.
 
 1. **Who uses it?** just me / family / staff / anyone with the link
@@ -54,7 +54,7 @@ terms and get replaced. If one now ships CI, rules tests and backup alerts, reco
 4. **Quota and backup alerts:** a free tier can stop without warning, and a single copy of the data can be
    lost.
 
-For stack A:
+For stack A (`templates/` is at `../../templates/`, relative to this file):
 
 ```bash
 node templates/static-firestore/init.mjs --into <dir> --name <name> --project-id <id> --allow <emails>

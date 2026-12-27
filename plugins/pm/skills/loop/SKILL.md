@@ -6,6 +6,8 @@ user-invocable: true
 
 # pm:loop
 
+If a command here is not on your `PATH`, run it from `../../bin/`, relative to this file.
+
 `devloop` drives one pull request. This drives the backlog, and calls `devloop` for each PR.
 
 ## The tick

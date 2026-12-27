@@ -5,16 +5,17 @@
 ```
 plugins/<name>/
   .claude-plugin/plugin.json   name, description, version
-  SKILL.md                     or skills/<skill>/SKILL.md for more than one
+  skills/<skill>/SKILL.md      Antigravity does not load a SKILL.md at the plugin root
   bin/  lib/  hooks/  tests/
 ```
 
 1. Add an entry to `.claude-plugin/marketplace.json` pointing at `./plugins/<name>`.
 2. Run `claude plugin validate .`
-3. Try it: `claude --plugin-dir ./plugins/<name>`
+3. Try it: `claude --plugin-dir ./plugins/<name>`, and `agy plugin import ./plugins/<name>`
 
 - A slash command comes from `user-invocable: true`, not a `commands/` directory.
-- Hooks call files through `${CLAUDE_PLUGIN_ROOT}`. Only the Bash tool has a plugin's `bin/` on `PATH`.
+- Hooks call files through `${CLAUDE_PLUGIN_ROOT}`. Only Claude Code's Bash tool has a plugin's `bin/` on
+  `PATH`, so a skill also says where its commands are.
 - Do not source files from another plugin, because it may not be installed. Copy the file and say so.
 
 To support another tracker, see [`plugins/pm/lib/PROVIDERS.md`](plugins/pm/lib/PROVIDERS.md).

@@ -4,7 +4,7 @@
 #   [bedrock-claude-opus-4-5] 42% context | in:120.4k out:8.1k | total: $1.23 | turn: +$0.0456
 #
 # Cost shows only for Bedrock or DeepSeek v4 ids, or CLAUDE_CODE_USE_BEDROCK, so no unbilled figure appears.
-# DeepSeek is priced from the rate card in SKILL.md.
+# DeepSeek is priced from the rate card in skills/statusline/SKILL.md.
 #
 # Configuration, all optional:
 #   CLAUDE_STATUSLINE_CURRENCY   currency symbol to print         (default "$")

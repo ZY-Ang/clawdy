@@ -6,6 +6,8 @@ user-invocable: true
 
 # devloop
 
+If a command here is not on your `PATH`, run it from `../../bin/`, relative to this file.
+
 ## The loop, per change
 
 1. Work on a branch, in its own `git worktree`. Other agents may be editing the same checkout.

@@ -6,6 +6,8 @@ user-invocable: true
 
 # Statusline
 
+This works in Claude Code only.
+
 ```
 [Opus 4.5] 42% context | in:120.4k out:8.1k
 [deepseek-v4-pro[1m]] 42% context | in:1.0M out:1.0M | total: $2.64 | turn: +$0.66

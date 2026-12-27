@@ -6,6 +6,8 @@ user-invocable: true
 
 # backlog
 
+If a command here is not on your `PATH`, run it from `../../bin/`, relative to this file.
+
 ```bash
 backlog-queue              # what to work on, best first
 backlog-queue --why        # the sort key, and any axis it had to guess

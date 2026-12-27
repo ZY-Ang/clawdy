@@ -1,8 +1,10 @@
 #!/bin/bash
-# Merge the conventions into a managed block of a CLAUDE.md, leaving the rest untouched.
+# Merge the conventions into a managed block of a CLAUDE.md or AGENTS.md, leaving the rest untouched.
 #
 #   opinionated-claude-install              # ~/.claude/CLAUDE.md
-#   opinionated-claude-install --project    # CLAUDE.md at the repository root
+#   opinionated-claude-install --project    # CLAUDE.md at the repository root, or AGENTS.md if it is alone
+#   opinionated-claude-install --antigravity            # ~/.gemini/AGENTS.md
+#   opinionated-claude-install --project --antigravity  # AGENTS.md at the repository root
 #   opinionated-claude-install --print      # print, write nothing
 #   opinionated-claude-install --remove     # take the block out again
 # Exits 2 on an unknown option or --project outside git, 1 if conventions.md is missing.
@@ -15,13 +17,15 @@ END='<!-- END opinionated-claude -->'
 
 TARGET="$HOME/.claude/CLAUDE.md"
 MODE=install
+AGENTS=0
 for arg in "$@"; do
   case "$arg" in
     # Resolved later against the repository root, so a subdirectory run writes the file Claude Code reads.
     --project) TARGET="__PROJECT__" ;;
+    --antigravity) AGENTS=1 ;;
     --print)   MODE=print ;;
     --remove)  MODE=remove ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -30,6 +34,12 @@ if [ "$TARGET" = "__PROJECT__" ]; then
   ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
     echo "error: --project needs a git repository; run it inside one" >&2; exit 2; }
   TARGET="$ROOT/CLAUDE.md"
+  # A new CLAUDE.md would stop Claude Code from reading an AGENTS.md that is already there.
+  if [ "$AGENTS" = 1 ] || { [ -f "$ROOT/AGENTS.md" ] && [ ! -e "$TARGET" ]; }; then
+    TARGET="$ROOT/AGENTS.md"
+  fi
+elif [ "$AGENTS" = 1 ]; then
+  TARGET="$HOME/.gemini/AGENTS.md"
 fi
 
 [ -f "$SRC" ] || { echo "error: cannot find $SRC" >&2; exit 1; }
