@@ -1,5 +1,5 @@
 #!/bin/sh
-# A PR opened without a watcher is the failure this hook exists for.
+# Tests that the pr-open-reminder hook fires when a PR is opened, and not otherwise.
 #
 #   sh plugins/devloop/tests/pr-open-reminder.test.sh
 
@@ -21,7 +21,6 @@ out=$(feed '{"tool_name":"Bash","tool_input":{"command":"gh pr view 1"}}')
 case "$out" in *watcher*) bad "other gh commands do not fire it" ;;
   *) ok "other gh commands do not fire it" ;; esac
 
-# Prose mentioning the command inside a heredoc must not fire.
 out=$(feed '{"tool_name":"Bash","tool_input":{"command":"gh pr edit 1 --body-file - <<EOF\nrun gh pr create yourself\nEOF"}}')
 case "$out" in *watcher*) bad "prose mentioning the command does not fire it" ;;
   *) ok "prose mentioning the command does not fire it" ;; esac
