@@ -23,12 +23,10 @@ Plugins for Claude Code and Antigravity. Small, opinionated tools that do one jo
 ## Antigravity
 
 ```
-git clone https://github.com/ZY-Ang/clawdy
-agy plugin import ./clawdy/plugins/pm
+agy plugin install https://github.com/ZY-Ang/clawdy/tree/main/plugins/pm
 ```
 
-To update, run `git pull` in the clone, then the import again with `--force`. The skills and commands work. The
-hooks and `statusline` work in Claude Code only.
+Two things work in Claude Code only: `statusline`, and the `pm` reminder of open questions.
 
 ## Updating Claude Code
 

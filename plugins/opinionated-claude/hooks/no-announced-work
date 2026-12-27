@@ -8,6 +8,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$HERE/../lib/transcript.sh"
 
 INPUT=$(cat 2>/dev/null || true)
+. "$HERE/../lib/antigravity.sh"
 
 case "${CLAUDE_ALLOW_ASKING:-}" in 1|true) exit 0 ;; esac
 

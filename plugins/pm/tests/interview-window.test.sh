@@ -84,6 +84,18 @@ as "$A" status >/dev/null 2>&1
 [ -f "$HOME/.claude/.interview-window" ] && bad "legacy global stamp removed" || ok "legacy global stamp removed"
 blocked "and it never allowed anything" "$A"
 
+# Antigravity: camelCase input, and a refusal is JSON with exit 0, because it ignores other exits.
+ag() { printf '{"conversationId":"%s","hookEventName":"PreToolUse","toolCall":{"name":"ask_question","args":{}}}' "$1" | sh "$HOOK" 2>/dev/null; }
+out=$(ag "$B-ag"); rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s' "$out" | jq -r .decision)" = deny ] && ok "Antigravity: denied as JSON with exit 0" \
+  || bad "Antigravity: denied as JSON with exit 0" "rc=$rc $out"
+cmd=$(printf '%s' "$out" | jq -r .reason | sed -n 's/^first: interview-window //p')
+[ "$cmd" = "open --session $B-ag" ] && ok "and names the command that opens this conversation's window" || bad "names the open command" "$cmd"
+env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID sh "$IW" $cmd >/dev/null 2>&1
+[ -z "$(ag "$B-ag")" ] && ok "and running it allows the question" || bad "running it allows the question" "$(ag "$B-ag")"
+env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID="$B-ag" sh "$IW" close >/dev/null 2>&1
+[ "$(ag "$B-ag" | jq -r .decision)" = deny ] && ok "close uses ANTIGRAVITY_CONVERSATION_ID" || bad "close uses ANTIGRAVITY_CONVERSATION_ID"
+
 echo "---"
 if [ "$fails" -eq 0 ]; then echo "$ran passed"; else echo "$fails of $ran failed"; fi
 exit $([ "$fails" -eq 0 ] && echo 0 || echo 1)

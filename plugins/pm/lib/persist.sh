@@ -4,7 +4,7 @@
 QUESTIONS_DIR=${CLAUDE_QUESTIONS_DIR:-$HOME/.claude/questions}
 
 # A display name is not in the environment, so directories use the session id.
-q_session() { printf '%s' "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-unsessioned}}"; }
+q_session() { printf '%s' "${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-unsessioned}}}"; }
 q_dir()     { printf '%s/%s' "$QUESTIONS_DIR" "$(q_session)"; }
 
 # `\+` is GNU-only; BSD sed reads it as a literal plus.

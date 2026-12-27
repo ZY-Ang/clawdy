@@ -30,8 +30,6 @@ Claude Code reads `AGENTS.md` only when there is no `CLAUDE.md`, so adding a `CL
 
 ## The hooks
 
-These run in Claude Code only.
-
 Four `Stop` hooks enforce the conventions agents forget most. Each refuses to end the turn:
 
 | Hook | Refuses | Because |

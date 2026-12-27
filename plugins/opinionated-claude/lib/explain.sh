@@ -1,6 +1,6 @@
 # Print a hook's full rationale the first time it blocks in a session, and a short form after.
 # Env: CLAUDE_HOOK_VERBOSE=1 always prints the long form; CLAUDE_HOOK_STATE_DIR holds the state.
-# Callers set TRANSCRIPT first, which identifies the session.
+# Callers set TRANSCRIPT first, which identifies the session unless HOOK_SESSION_KEY does.
 
 # explain <hook> <what happened> <the fix> <escapes>, long form on stdin.
 # The fix must stand alone, because after the first block or a compaction it may be all the model sees.
@@ -22,7 +22,7 @@ _explain_first() {
   _dir=${CLAUDE_HOOK_STATE_DIR:-${TMPDIR:-/tmp}/opinionated-claude}
   mkdir -p "$_dir" 2>/dev/null || return 0
   # Hashed because the transcript path is not a filename and its basename is not unique.
-  _key=$(printf '%s' "${TRANSCRIPT:-}" | cksum | cut -d' ' -f1)
+  _key=$(printf '%s' "${HOOK_SESSION_KEY:-${TRANSCRIPT:-}}" | cksum | cut -d' ' -f1)
   _f=$_dir/$1.$_key
   [ -e "$_f" ] && return 1
   : > "$_f" 2>/dev/null || return 0

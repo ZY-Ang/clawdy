@@ -11,11 +11,13 @@ plugins/<name>/
 
 1. Add an entry to `.claude-plugin/marketplace.json` pointing at `./plugins/<name>`.
 2. Run `claude plugin validate .`
-3. Try it: `claude --plugin-dir ./plugins/<name>`, and `agy plugin import ./plugins/<name>`
+3. Try it: `claude --plugin-dir ./plugins/<name>`, and `agy plugin install ./plugins/<name>`
 
 - A slash command comes from `user-invocable: true`, not a `commands/` directory.
 - Hooks call files through `${CLAUDE_PLUGIN_ROOT}`. Only Claude Code's Bash tool has a plugin's `bin/` on
   `PATH`, so a skill also says where its commands are.
+- `agy` converts `hooks/hooks.json` for Antigravity, but not what a hook reads and prints. See
+  `plugins/opinionated-claude/lib/antigravity.sh`.
 - Do not source files from another plugin, because it may not be installed. Copy the file and say so.
 
 To support another tracker, see [`plugins/pm/lib/PROVIDERS.md`](plugins/pm/lib/PROVIDERS.md).
