@@ -58,6 +58,7 @@ exact moment, and loses the question entirely if the session ends first.
 Use ask-async instead. Same shape, returns immediately:
 
   ask-async "your question" \
+    --blocked-on access \
     --context "what you were doing and why this came up" \
     --option "Label|why this one" \
     --option "Other|why that one" \
@@ -69,7 +70,8 @@ it and nothing is blocked on them.
 If you cannot name an assumption, you are not asking a question -- you are
 stopping. File that and stop, citing the number:
 
-  file-issue question "..." --body "blocked because ..., tried ..., unblocks if ..."
+  file-issue task "..." --needs-human --priority high --urgency high --size s \
+    --body "blocked because ..., tried ..., unblocks if ..."
 
 Both commands write the question to disk BEFORE trying GitHub, so a missing gh
 or a dead network cannot lose it. Exit 3 means exactly that: recorded locally,
