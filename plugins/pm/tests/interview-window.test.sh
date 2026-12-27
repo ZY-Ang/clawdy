@@ -74,7 +74,8 @@ printf '{"session_id":"%s"}' "$A" | CLAUDE_ALLOW_INTERRUPT=1 sh "$HOOK" >/dev/nu
 [ $? -eq 0 ] && ok "CLAUDE_ALLOW_INTERRUPT=1 overrides" || bad "CLAUDE_ALLOW_INTERRUPT=1 overrides"
 
 as "$B" open >/dev/null 2>&1
-out=$(as "$A" status 2>&1)
+out=$(as "$A" status 2>&1); rc=$?
+[ "$rc" -eq 0 ] && ok "status exits 0 with another session's window open" || bad "status exits 0 with another window open" "rc=$rc"
 case "$out" in *"$B"*) ok "status lists another session's open window" ;; *) bad "status lists another session's window" "$out" ;; esac
 case "$out" in *"closed"*) ok "and reports this session as closed" ;; *) bad "and reports this session closed" "$out" ;; esac
 

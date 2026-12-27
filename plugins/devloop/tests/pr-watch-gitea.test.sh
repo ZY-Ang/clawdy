@@ -1,13 +1,9 @@
 #!/bin/sh
-# pr-watch-gitea, alone and end to end through pr-watch, against a stub curl.
+# Tests pr-watch-gitea, alone and through pr-watch, against a stub curl.
 #
 #   sh plugins/devloop/tests/pr-watch-gitea.test.sh
 #
-# No live Gitea instance is used (one is pending a scratch instance). Fixture
-# shapes follow Gitea's published API schema (https://docs.gitea.com/api and
-# modules/structs in https://github.com/go-gitea/gitea): PullRequest,
-# CombinedStatus/CommitStatus (note: `status`, not `state`, per entry) and
-# PullReview.
+# Fixtures follow Gitea's API schema, not captured responses; a status entry uses `status`, not `state`.
 
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -61,7 +57,7 @@ branch() { # <required approvals> <enable status check> <contexts json array> ->
 }
 UNPROTECTED='{"name":"main","protected":false,"required_approvals":0,"enable_status_check":false,"status_check_contexts":[]}'
 
-# setup <pr json> <statuses array> <reviews array>: routes for PR 14, one page each.
+# setup <pr json> <statuses> <reviews> [branch json]: routes for PR 14.
 setup() {
   reset
   route GET "$A/pulls/14" 200 "$1"
@@ -90,7 +86,6 @@ OPEN_OK=$(pr 14 open false false true "$BASE_SHA" "Add a thing")
 GREEN="[$(status success build),$(status success test)]"
 APPROVED="[$(review 1 9 APPROVED false)]"
 
-# --- end to end through pr-watch ------------------------------------------
 setup "$OPEN_OK" "$GREEN" "$APPROVED"; pw 14
 expect "green, approved, up to date: READY TO MERGE" 0 "READY TO MERGE"
 
@@ -139,7 +134,6 @@ expect "a comment after an approval keeps the approval" 0 "READY TO MERGE"
 setup "$OPEN_OK" "$GREEN" "[$(review 1 8 REQUEST_CHANGES true)]"; pw 14
 expect "a dismissed request is ignored" 0 "READY FOR REVIEW"
 
-# --- what Gitea's own merge gate requires -----------------------------------
 setup "$OPEN_OK" "$GREEN" "[$(review 1 9 APPROVED false false)]"; pw 14
 expect "an unofficial approval does not count" 0 "READY FOR REVIEW"
 
@@ -161,7 +155,6 @@ expect "required contexts are ignored while status checks are off" 0 "READY TO M
 setup "$(printf '%s' "$OPEN_OK" | jq -c 'del(.draft) | .title = "[wip] thing" | .mergeable = false')" "$GREEN" '[]'; pw 14
 expect "no draft field (older Gitea): a WIP title is still a draft" 1 "still a draft"
 
-# --- review threads ---------------------------------------------------------
 cmt() { # <id> <login> <body> <path> <position> <original_position> <resolver> [user type] [review id]
   printf '{"id":%s,"body":"%s","user":{"id":%s,"login":"%s","type":"%s"},"resolver":%s,"pull_request_review_id":%s,"path":"%s","position":%s,"original_position":%s}' \
     "$1" "$3" "$1" "$2" "${8:-User}" "$7" "${9:-1}" "$4" "$5" "$6"
@@ -223,7 +216,6 @@ if printf '%s' "$out" | jq -e '.reviewThreads == [{"isResolved":false,"path":"a.
 then ok "view emits reviewThreads in the pr-watch shape"
 else bad "view emits reviewThreads in the pr-watch shape" "$out"; fi
 
-# --- a failed fetch is could-not-tell, never a green gate ------------------
 for broken in "commits/$HEAD_SHA/status?page=1&limit=50" "pulls/14/reviews?page=1&limit=50" "branches/main"; do
   setup "$OPEN_OK" "$GREEN" "$APPROVED"
   route GET "$A/$broken" 500 '{"message":"internal error"}'
@@ -258,7 +250,6 @@ expect "missing GITEA_TOKEN: could not tell, naming it" 2 "GITEA_TOKEN"
 reset; GU=; pw 14; unset GU
 expect "missing GITEA_URL: could not tell, naming it" 2 "GITEA_URL"
 
-# --- pagination -------------------------------------------------------------
 setup "$OPEN_OK" "$GREEN" "$APPROVED"
 route GET "$A/commits/$HEAD_SHA/status?page=2&limit=50" 200 "$(combined "[$(status failure late)]")"
 route GET "$A/commits/$HEAD_SHA/status?page=3&limit=50" 200 "$(combined null)"
@@ -272,7 +263,6 @@ route GET "$A/pulls/14/reviews?page=3&limit=50" 200 '[]'
 pw 14
 expect "a change request on page 2 is read" 1 "changes requested"
 
-# --- the provider's own output ---------------------------------------------
 setup "$OPEN_OK" "[$(status success build),$(status warning lint)]" '[]'; prov view 14
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e '
      (keys | sort) == (["isDraft","mergeStateStatus","mergeable","number","reviewDecision","reviewThreads","state","statusCheckRollup","title"])' >/dev/null
@@ -306,7 +296,6 @@ expect "a non-numeric id is exit 2" 2 "digits"
 GR=just-a-name; prov view 14; unset GR
 expect "PR_WATCH_REPO without an owner is exit 2" 2 "owner/name"
 
-# --- no id: the open PR for the current branch ----------------------------
 git -C "$TMP/work" init -q 2>/dev/null
 git -C "$TMP/work" checkout -q -b feat 2>/dev/null
 for remote in "https://gitea.com/o/r.git" "git@gitea.com:o/r.git" "ssh://git@gitea.com:2222/o/r.git" "https://gitea.com/sub/o/r/"; do
@@ -328,7 +317,6 @@ route GET "$A/pulls?state=open&sort=oldest&page=2&limit=50" 200 '[]'
 prov view
 expect "no id and no PR for the branch is exit 2" 2 "no open pull request for branch feat"
 
-# --- list, mark, unknown verbs ---------------------------------------------
 reset
 route GET "$URL/api/v1/user" 200 '{"id":7,"login":"me"}'
 route GET "$A/pulls?state=open&sort=oldest&page=1&limit=50" 200 \
