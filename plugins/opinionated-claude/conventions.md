@@ -39,7 +39,7 @@ Start every issue, comment, review and PR description with 🤖 on its own line,
 - `file-issue`, `ask-async` and `reply-issue` add it. Anywhere else, add it yourself.
 
 **The configured provider is authoritative; no CLI is.** `PM_PROVIDER` picks the backend and
-`PM_REPO` the repository. A missing or denied `gh`, `glab` or `gitea-api` does **not** mean the tracker is unreachable;
+`PM_REPO` the repository. A missing or denied `gh`, `glab` or `tea` does **not** mean the tracker is unreachable;
 `file-issue` and `questions list` tell you that.
 
 ## References in chat are links
