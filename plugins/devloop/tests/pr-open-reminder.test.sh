@@ -76,6 +76,16 @@ silent "prose naming tea pulls create does not fire" \
 silent "tea pulls create inside a heredoc does not fire" \
   'gh pr edit 1 --body-file - <<EOF\nrun tea pulls create yourself\nEOF'
 
+# --- The reminder must be in the field each host reads -----------------------
+out=$(feed '{"tool_name":"Bash","tool_input":{"command":"gh pr create -t t"}}' | jq -r '.hookSpecificOutput | select(.hookEventName == "PostToolUse") | .additionalContext')
+case "$out" in *watcher*) ok "Claude Code: sent as additionalContext" ;; *) bad "Claude Code: sent as additionalContext" "$out" ;; esac
+
+ag() { feed "{\"toolCall\":{\"name\":\"$1\",\"args\":{\"CommandLine\":\"$2\"}},\"result\":\"https://x/pull/1\",\"error\":\"$3\"}"; }
+out=$(ag run_command 'gh pr create -t t' '' | jq -r .overwriteResult)
+case "$out" in "https://x/pull/1"*watcher*) ok "Antigravity: appended to the output, which is kept" ;; *) bad "Antigravity: appended to the output" "$out" ;; esac
+[ -z "$(ag run_command 'gh pr view 1' '')" ] && ok "Antigravity: silent for other commands" || bad "Antigravity: silent for other commands"
+[ -z "$(ag run_command 'gh pr create -t t' 'exit 1')" ] && ok "Antigravity: silent when the command failed" || bad "Antigravity: silent when the command failed"
+
 echo "---"
 if [ "$fails" -eq 0 ]; then echo "$ran passed"; else echo "$fails of $ran failed"; fi
 exit $([ "$fails" -eq 0 ] && echo 0 || echo 1)

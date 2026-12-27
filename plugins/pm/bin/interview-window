@@ -3,9 +3,10 @@
 #   interview-window open     # before an interview the user started
 #   interview-window close    # the moment it ends
 #   interview-window status   # this session, and any other session's window
+#   interview-window open --session ID   # when the environment does not hold the id
 # The window expires on its own so it cannot be left open by accident.
 # Env: CLAUDE_INTERVIEW_WINDOW_DIR, CLAUDE_INTERVIEW_WINDOW_MINUTES (default 30),
-#      CLAUDE_CODE_SESSION_ID or CLAUDE_SESSION_ID
+#      CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID
 # Exit 2: usage, or open/close without a session id.
 
 set -eu
@@ -14,7 +15,8 @@ WINDOW_DIR=${CLAUDE_INTERVIEW_WINDOW_DIR:-$HOME/.claude/interview-windows}
 MINS=${CLAUDE_INTERVIEW_WINDOW_MINUTES:-30}
 
 # The hook gets this same id as .session_id on stdin.
-SID=${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}
+SID=${CLAUDE_CODE_SESSION_ID:-${CLAUDE_SESSION_ID:-${ANTIGRAVITY_CONVERSATION_ID:-}}}
+[ "${2:-}" = --session ] && SID=${3:?}
 
 LEGACY="$HOME/.claude/.interview-window"
 [ -f "$LEGACY" ] && rm -f "$LEGACY" && echo "removed the old shared window stamp; windows are per-session now" >&2
@@ -23,7 +25,7 @@ fresh() { [ -f "$1" ] && [ -n "$(find "$1" -mmin "-$MINS" 2>/dev/null)" ]; }
 
 need_sid() {
   [ -n "$SID" ] && return 0
-  echo "interview-window: no session id (CLAUDE_CODE_SESSION_ID unset), so a window" >&2
+  echo "interview-window: no session id, so a window" >&2
   echo "  cannot be scoped to this session. Refusing rather than opening one that" >&2
   echo "  the guard will not read -- an interview that silently has no window is" >&2
   echo "  worse than no interview, because nothing reports it." >&2

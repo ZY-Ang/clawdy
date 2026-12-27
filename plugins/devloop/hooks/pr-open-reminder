@@ -4,11 +4,13 @@
 
 INPUT=$(cat 2>/dev/null || true)
 
-tool=$(printf '%s' "$INPUT" | sed -n 's/.*"tool_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
-[ "$tool" = "Bash" ] || exit 0
-
 command -v jq >/dev/null 2>&1 || exit 0
-cmd=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // ""' 2>/dev/null)
+# Claude Code sends tool_name and tool_input; Antigravity sends toolCall.
+cmd=$(printf '%s' "$INPUT" | jq -r '
+  if .tool_name == "Bash" then .tool_input.command
+  elif .toolCall.name == "run_command" and (.error // "") == "" then .toolCall.args.CommandLine
+  else empty end // ""' 2>/dev/null)
+[ -n "$cmd" ] || exit 0
 
 # Match at segment start, so most prose naming the command does not fire.
 segs=$(printf '%s' "$cmd" \
@@ -27,12 +29,8 @@ tea=$(printf '%s\n' "$segs" \
   | grep -cE "$pre"'"?([^[:space:]]*/)?tea"?[[:space:]]+(pulls|pull|pr)[[:space:]]+(create|c)([[:space:]]|$)')
 [ "${gated:-0}" -gt 0 ] || [ "${gitea:-0}" -gt 0 ] || [ "${tea:-0}" -gt 0 ] || exit 0
 
-cat <<'JSON'
-{
-  "hookSpecificOutput": {
-    "hookEventName": "PostToolUse",
-    "permissionDecision": "allow",
-    "permissionDecisionReason": "PR opened -- arm a persistent watcher on it now (devloop skill: 'Arm a watcher on every open PR you own')."
-  }
-}
-JSON
+MSG="PR opened -- arm a persistent watcher on it now (devloop skill: 'Arm a watcher on every open PR you own')."
+# Antigravity has no field for extra context, so the reminder is appended to the tool's output.
+printf '%s' "$INPUT" | jq -c --arg m "$MSG" '
+  if .toolCall then { overwriteResult: ((.result // "") + "\n" + $m) }
+  else { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: $m } } end'
