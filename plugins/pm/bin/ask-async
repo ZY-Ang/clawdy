@@ -58,7 +58,8 @@ An async question only helps if the work continues while it waits, so you have t
 say what you are doing meanwhile. If there is no reasonable default, you are not
 asking a question — you are stopping. File that instead:
 
-  file-issue question "..." --body "blocked because ..., tried ..., would unblock if ..."
+  file-issue task "..." --needs-human --priority high --urgency high --size s \
+    --body "blocked because ..., tried ..., unblocks if ..."
 MSG
   exit 2
 fi

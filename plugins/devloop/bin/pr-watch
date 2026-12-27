@@ -1,93 +1,30 @@
 #!/bin/sh
-# Is this pull request actually ready, or does it just look finished?
+# Report whether a pull request is really ready for review or merge.
 #
 #   pr-watch              # the PR for the current branch
 #   pr-watch 14           # a specific one
 #   pr-watch 14 --wait    # block until checks settle, then report
-#   pr-watch --all        # every open PR you own -- the loop tick's first step
+#   pr-watch --all        # every open PR you own
+#   pr-watch --repo R     # act on repository R (or set PR_WATCH_REPO)
 #
-# Exit codes, so a loop can branch on it:
-#   0  nothing left on your side -- mergeable, or green and waiting on a human
-#   1  not ready, with the reason on stdout
-#   2  could not tell (gh missing, no PR, API failure) -- never mistaken for ready
+# Exit: 0 mergeable or only waiting on a human; 1 not ready (reason on stdout);
+# 2 could not tell (usage, missing tool, no PR, API failure).
+# Env: PR_WATCH_BOTS (comma-separated logins), PR_WATCH_INTERVAL and
+# PR_WATCH_TIMEOUT (seconds, for polling a provider).
 #
-# Exit 0 is the "you may ask for review / press merge" signal, and the printed
-# line says which of the two it is. Exit 1 always names the thing to go fix.
-#
-# The point is that "ready for review" is a claim. This checks it. BEHIND and
-# UNSTABLE both look like success if you only glance at whether CI ran.
-#
-# ANOTHER HOST. The gate logic below is host-agnostic once the data arrives in
-# the right shape -- so point pr-watch at your own review infrastructure rather
-# than forking it:
-#
-#   PR_WATCH_PROVIDER=/path/to/my-provider  pr-watch 14
-#
-# The provider is any executable answering three verbs:
-#
-#   view [<id>]   one pull request as JSON, on stdout. No id means "the one for
-#                 the current branch". The shape is FIELDS below.
-#   list          the ids of your open pull requests, one per line. --all only.
-# WHICH REPOSITORY reaches a provider through PR_WATCH_REPO in its environment,
-# not as an argument. Adding one would change the arity of every verb an
-# existing provider already implements; an environment variable is ignored by
-# the ones that do not read it and available to the ones that do.
-#
-#   mark          OPTIONAL: the glyph that references a code-review item on this
-#                 backend -- "#" on GitHub, "!" on GitLab, where "#123" names
-#                 an ISSUE instead. Anything but a single character is ignored
-#                 and "#" is used, so a provider that does not implement it
-#                 behaves exactly as before.
-#   wait <id>     OPTIONAL: block until checks settle. ANY non-zero exit -- the
-#                 verb unimplemented, the waiter broken, auth expired -- means
-#                 pr-watch polls view instead, so --wait works on every backend
-#                 rather than only the ones that wrote a waiter.
-#
-#                 There is deliberately no "not implemented" code. An earlier
-#                 draft reserved exit 3 for it, which collided with the rule
-#                 below: a provider that did as it was told and answered every
-#                 unknown verb with a non-zero default got a SILENTLY no-op
-#                 --wait, and the loop span calling it forever. Polling on any
-#                 failure has no such seam -- a waiter that failed has proved
-#                 nothing about the checks either way, and if the backend is
-#                 really down, view fails too and the poll gives up in three.
-#
-# STDIN IS CLOSED on every provider call. None of the verbs takes input -- they
-# take arguments -- and an unattended loop's stdin is open and never delivers,
-# so a prompt anywhere in the chain hangs the run forever. A provider that
-# shells out to something expecting a passphrase gets EOF, not a prompt.
-#
-# A view that exits non-zero, or exits 0 printing nothing, is "could not tell"
-# and becomes exit 2. A provider that fails quietly must never be read as a
-# clean pull request.
-#
-# MUST exit non-zero for a verb it does not recognise. A `case` with no default
-# arm exits 0 silently, and for `list` that is indistinguishable from "no open
-# pull requests" -- which pr-watch reports as exit 0, a clean sweep. That is the
-# one shape where a broken provider can be mistaken for good news, and the
-# empty-list branch probes for it rather than trusting the rule.
-#
-# THREE FIELDS ARE SILENTLY GREEN WHEN ABSENT, and that is the shape a
-# half-written provider takes: no statusCheckRollup reads as "no checks", no
-# isDraft as false, and no reviewDecision turns READY FOR REVIEW into READY TO
-# MERGE. A view returning only number/title/state/mergeable/mergeStateStatus/
-# reviewThreads reports READY TO MERGE, exit 0. Emit all of them, empty rather
-# than absent.
-#
-# REVIEW THREADS are the exception: without them the verdict is capped at READY
-# FOR REVIEW, "threads not checked". The shape, comments oldest first:
-#   reviewThreads: [{isResolved, path, comments: [{author, isBot, body}]}]
-# A comment is non-human if its body starts with the agent mark, isBot is true,
-# or author is in PR_WATCH_BOTS (comma-separated). An open thread that is all
-# non-human is NOT READY unless its last comment is marked and has a line
-# starting "needs-human:"; any other open thread caps the verdict at READY FOR
-# REVIEW.
-#
-# DERIVING mergeStateStatus. Not every host has one field for it, and BEHIND in
-# particular usually has none -- there is no "the base moved under this branch"
-# flag to read. Derive it by comparing the recorded base sha against the target
-# branch's current tip. A provider that omits BEHIND reports a stale CLEAN, and
-# a verdict goes stale the moment the base moves.
+# PR_WATCH_PROVIDER=<executable> replaces gh. It gets PR_WATCH_REPO, no stdin,
+# and MUST exit non-zero for an unknown verb. Verbs:
+#   view [<id>]   PR as JSON; no id = current branch; failure or no output = exit 2
+#   list          ids of your open PRs, one per line
+#   mark          optional: one character prefixing a PR number, else "#"
+#   wait <id>     optional: block until checks settle; on failure view is polled
+# view returns the FIELDS below plus reviewThreads, oldest comment first:
+#   [{isResolved, path, comments: [{author, isBot, body}]}]
+# Emit empty, not absent: missing checks, isDraft or reviewDecision read as
+# green. Without reviewThreads the best verdict is READY FOR REVIEW.
+# An open thread of only bot or agent-marked comments is NOT READY unless the
+# last is marked with a "needs-human:" line. Other open threads cap it at REVIEW.
+# A provider must report BEHIND itself, or a stale CLEAN passes.
 #
 # Requires: jq, plus gh (authenticated) unless PR_WATCH_PROVIDER is set.
 
@@ -95,11 +32,7 @@ set -eu
 
 FIELDS='number,title,isDraft,state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup'
 
-# Which repository, not just which backend. Three seams selected the backend and
-# none said where: `gh pr list --author @me` and `gh pr view` carried no --repo,
-# so it came from the cwd's git remote. Run from the wrong directory, --all
-# printed READY TO MERGE for somebody else's pull requests -- and exit 0 is the
-# documented "you may press merge" signal.
+# Without an explicit repository, gh picks one from the cwd's git remote.
 REPO=${PR_WATCH_REPO:-}
 PR=""; WAIT=0; ALL=0
 _want_repo=0
@@ -115,10 +48,7 @@ for a in "$@"; do
   esac
 done
 
-# --all exits before the wait block, so --wait was ACCEPTED AND IGNORED: the
-# gate reported before checks settled, silently, which is the one failure the
-# readiness rule exists to prevent. Refusing is the honest answer -- waiting on
-# every open PR in turn is a different tool.
+# --all exits before the wait block, so refuse rather than silently skip waiting.
 if [ "$ALL" -eq 1 ] && [ "$WAIT" -eq 1 ]; then
   echo "pr-watch: --all and --wait cannot be combined; --wait needs one pull request"
   exit 2
@@ -127,12 +57,8 @@ fi
 [ -n "$REPO" ] && export PR_WATCH_REPO="$REPO"
 
 command -v jq >/dev/null || { echo "pr-watch: jq is not installed"; exit 2; }
-# Both seams below stand in for gh, so only demand gh when we will really call it.
 if [ -n "${PR_WATCH_PROVIDER:-}" ]; then
-  # -x alone is true for a directory, which then fails at exec with a message
-  # naming neither the variable nor the cause. A bare name is resolved on PATH,
-  # because "$PR_WATCH_PROVIDER" view would have resolved it and rejecting it
-  # here contradicts the call that follows.
+  # -x alone is true for a directory, and a bare name is resolved on PATH.
   case "$PR_WATCH_PROVIDER" in
     */*) [ -f "$PR_WATCH_PROVIDER" ] && [ -x "$PR_WATCH_PROVIDER" ] ;;
     *)   command -v "$PR_WATCH_PROVIDER" >/dev/null 2>&1 ;;
@@ -144,15 +70,7 @@ if [ -n "${PR_WATCH_PROVIDER:-}" ]; then
       ''|*[!0-9]*) [ -z "$_val" ] || {
         echo "pr-watch: $_var must be a whole number of seconds, got: $_val"; exit 2; } ;;
     esac
-    # Digits alone are not enough: a value near the integer ceiling wraps the
-    # deadline negative and the wait returns instantly, which is the same
-    # silent no-op the validation exists to prevent. A week is already absurd.
-    #
-    # LENGTH FIRST. Past intmax, `[ -gt ]` ERRORS rather than answering false --
-    # the AND-list then fails, execution carries on, and the enormous value
-    # sails through the check written to stop it. The cut is 19 digits, not
-    # seven: 18 is the widest [ -gt ] compares safely, and a shorter cut called
-    # 0000001 "larger than a week", which is untrue.
+    # [ -gt ] errors instead of answering on huge values, so check the length first.
     case "$_val" in
       ???????????????????*)
         echo "pr-watch: $_var is too large to compare ($_val); refusing"; exit 2 ;;
@@ -164,15 +82,11 @@ elif [ -z "${PR_WATCH_JSON:-}" ]; then
   command -v gh >/dev/null || { echo "pr-watch: gh is not installed"; exit 2; }
 fi
 
-# Test seam: PR_WATCH_JSON names a file of gh-shaped JSON, so the gate logic can
-# be exercised without gh, without auth and without the network. It wins over a
-# provider, so setting PR_WATCH_PROVIDER in a shell cannot silently rewrite what
-# the fixtures assert.
+# Test seam: PR_WATCH_JSON is a file of gh-shaped JSON; it wins over a provider.
 fetch() {
   if [ -n "${PR_WATCH_JSON:-}" ]; then cat "$PR_WATCH_JSON"; return 0; fi
   if [ -n "${PR_WATCH_PROVIDER:-}" ]; then
-    # stdin closed on every provider call: an unattended loop's stdin is open
-    # and never delivers, and one prompt there hangs the whole run forever.
+    # Closed stdin: a prompt would hang an unattended run.
     if [ -n "$1" ]; then "$PR_WATCH_PROVIDER" view "$1" </dev/null
     else "$PR_WATCH_PROVIDER" view </dev/null; fi
     return $?
@@ -183,7 +97,7 @@ fetch() {
   with_threads "$_v"
 }
 
-# gh pr view has no review threads; GraphQL does, 100 per page.
+# gh pr view has no review threads, but GraphQL does.
 THREADS_Q='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved path comments(first:100){nodes{author{login __typename} body}}}}}}}'
 with_threads() {
   _o=$(printf '%s' "$1" | jq -r '.url | capture("/(?<o>[^/]+)/(?<r>[^/]+)/pull/(?<n>[0-9]+)$") | "\(.o) \(.r) \(.n)"' 2>/dev/null) || _o=""
@@ -201,15 +115,8 @@ with_threads() {
     || { echo "pr-watch: could not read the review threads" >&2; return 1; }
 }
 
-# Poll view until no check is still running, for providers that do not implement
-# wait. Field 8 of the summary is the pending count; @tsv escapes any tab in the
-# title, so the field positions hold.
-#
-# A single failed poll is a hiccup, not an answer -- gh pr checks --watch retries
-# and so does this. Three consecutive failures give up and let the verdict report
-# whatever it can. The interval has a floor of 1s: 0 spins the provider several
-# hundred times a second, which against a real host is a denial of service you
-# aimed at yourself.
+# Poll view until no check is pending, giving up after three failed polls in a
+# row. Field 8 of the summary is the pending count.
 settle() {
   _deadline=$(( $(date +%s) + ${PR_WATCH_TIMEOUT:-1800} ))
   _iv=${PR_WATCH_INTERVAL:-30}; [ "$_iv" -lt 1 ] && _iv=1
@@ -228,9 +135,8 @@ settle() {
   done
 }
 
-# statusCheckRollup mixes two shapes: CheckRun (.status/.conclusion) and
-# StatusContext (.state, no .status). Treating a StatusContext as "not
-# COMPLETED" would leave the PR pending forever, so normalise both here.
+# statusCheckRollup mixes CheckRun (.status/.conclusion) and StatusContext
+# (.state, no .status), so normalise both.
 SUMMARY_JQ='
   def norm:
     if .status != null
@@ -243,9 +149,7 @@ SUMMARY_JQ='
                          elif . == "FAILURE" or . == "ERROR" then "FAIL"
                          else "PASS" end)
     end;
-  # Tab is an IFS whitespace character, so the shell collapses a run of them and
-  # an empty field would silently shift every field after it. Nothing may be
-  # empty; "NONE" stands in, and @tsv escapes any tab inside the title itself.
+  # The shell collapses runs of tabs, so no @tsv field may be empty.
   def dash: if . == null or . == "" then "NONE" else . end;
   [ .statusCheckRollup[]? | norm ] as $c
   | [ (.number | dash), (.title | dash), (.state | dash),
@@ -293,8 +197,7 @@ ready() {
   return 0
 }
 
-# The glyph, asked for once per run. A provider that does not answer `mark`, or
-# answers with something that is not a single character, gets GitHub's "#".
+# The PR number prefix from the provider mark verb, "#" unless it is one character.
 MARK=""
 ref_mark() {
   if [ -z "$MARK" ]; then
@@ -308,14 +211,12 @@ ref_mark() {
 }
 
 verdict() {
-  # One jq call, read positionally -- ten separate calls was ten forks per PR.
   line=$(printf '%s' "$1" | jq -r "$SUMMARY_JQ" 2>/dev/null) || {
     echo "pr-watch: could not parse the pull request JSON"; return 2; }
   [ -n "$line" ] || { echo "pr-watch: empty pull request JSON"; return 2; }
   threads=$(printf '%s' "$1" | jq -r --arg bots "${PR_WATCH_BOTS:-}" "$THREADS_JQ" 2>/dev/null) || {
     echo "pr-watch: could not parse the review threads"; return 2; }
 
-  # Tab-separated, so a title containing spaces survives the split.
   oldifs=$IFS; IFS='	'
   # shellcheck disable=SC2086
   set -- $line
@@ -363,9 +264,7 @@ verdict() {
     HAS_HOOKS)
       ready "TO MERGE" "green; a pre-receive hook still runs on merge"; return ;;
     BLOCKED)
-      # BLOCKED with everything green means the only thing left is a human.
-      # That is exactly when asking for review is correct, so it is not a
-      # failure -- but say so explicitly rather than reporting a bare "ready".
+      # Everything green but BLOCKED on a review means only a human is left.
       if [ "$rev" = "REVIEW_REQUIRED" ] || [ -z "$rev" ]; then
         ready "FOR REVIEW" "checks green and no conflicts; blocked only on a required review"
         return
@@ -387,9 +286,7 @@ verdict() {
 
 if [ "$ALL" -eq 1 ]; then
   if [ -n "${PR_WATCH_JSON:-}" ]; then
-    # The fixture describes one pull request, so that is what --all iterates.
-    # Calling the provider's list here would take the count from a live host
-    # while the data came from a file.
+    # The fixture is one pull request, so do not take the list from a live host.
     nums=$(jq -r '.number // 1' "$PR_WATCH_JSON" 2>/dev/null)
   elif [ -n "${PR_WATCH_PROVIDER:-}" ]; then
     nums=$("$PR_WATCH_PROVIDER" list 2>/dev/null </dev/null)
@@ -397,9 +294,7 @@ if [ "$ALL" -eq 1 ]; then
     # shellcheck disable=SC2086
     nums=$(gh pr list --author "@me" --state open ${REPO:+--repo "$REPO"} --json number -q '.[].number' 2>/dev/null)
   fi || { echo "pr-watch: could not list pull requests"; exit 2; }
-  # An empty list is genuinely the same as "no open pull requests" -- but so is
-  # a provider whose `case` has no default arm. One exec on an already-idle path
-  # tells them apart: a conforming provider fails an unknown verb.
+  # A provider that exits 0 for unknown verbs would fake an empty list, so probe it.
   if [ -z "$nums" ]; then
     if [ -n "${PR_WATCH_PROVIDER:-}" ] && [ -z "${PR_WATCH_JSON:-}" ] \
        && "$PR_WATCH_PROVIDER" __pr_watch_probe__ >/dev/null 2>&1 </dev/null; then
@@ -410,12 +305,7 @@ if [ "$ALL" -eq 1 ]; then
     echo "No open pull requests."; exit 0
   fi
   rc=0
-  # Read line by line and require digits. Unquoted `for n in $nums` splits on
-  # whatever IFS holds and GLOB-EXPANDS: a list printing `*` produced one
-  # verdict block per file in the working directory. gh's --json number could
-  # only ever emit digits; a provider's stdout is not that guarantee.
-  # grep -qv, not -q: the question is whether ANY line is not an id, not
-  # whether some line is one.
+  # Require digits: provider output is untrusted and unquoted expansion globs.
   if printf '%s\n' "$nums" | grep -qvE '^[0-9]*$'; then
     echo "pr-watch: provider list must print ids as digits, one per line."
     echo "          first offending line: $(printf '%s\n' "$nums" | grep -vE '^[0-9]*$' | head -1)"
@@ -426,7 +316,7 @@ if [ "$ALL" -eq 1 ]; then
     if [ -z "$j" ]; then
       echo "#$n — could not read"; rc=2; echo; continue
     fi
-    # set -e must not fire on a NOT READY verdict; it is an answer, not an error.
+    # A NOT READY verdict must not trip set -e.
     v=0; verdict "$j" || v=$?
     if [ "$v" -ne 0 ] && [ "$rc" -ne 2 ]; then rc=$v; fi
     echo
@@ -436,13 +326,12 @@ fi
 
 if [ "$WAIT" -eq 1 ] && [ -z "${PR_WATCH_JSON:-}" ]; then
   if [ -n "${PR_WATCH_PROVIDER:-}" ]; then
-    # Any failure means the wait did not happen, whatever the reason, so poll.
+    # Any wait failure means the wait did not happen, so poll.
     wrc=0
     if [ -n "$PR" ]; then "$PR_WATCH_PROVIDER" wait "$PR" >/dev/null 2>&1 </dev/null || wrc=$?
     else "$PR_WATCH_PROVIDER" wait >/dev/null 2>&1 </dev/null || wrc=$?; fi
     [ "$wrc" -ne 0 ] && settle "$PR"
-  # gh already implements the waiting. Its exit status is informational here --
-  # the verdict below decides, not this call.
+  # The verdict below decides, so the exit status of gh pr checks is ignored.
   # shellcheck disable=SC2086
   elif [ -n "$PR" ]; then gh pr checks "$PR" ${REPO:+--repo "$REPO"} --watch >/dev/null 2>&1 || true
   else gh pr checks ${REPO:+--repo "$REPO"} --watch >/dev/null 2>&1 || true; fi

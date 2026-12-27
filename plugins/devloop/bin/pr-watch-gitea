@@ -3,16 +3,9 @@
 #
 #   PR_WATCH_PROVIDER=pr-watch-gitea pr-watch 14
 #   PR_WATCH_PROVIDER=pr-watch-gitea pr-watch --all
-#
-# Verbs (the contract is at the top of pr-watch):
-#   view [<n>]  the pull request as pr-watch JSON; no id = the current branch's
-#   list        ids of open pull requests authored by the token's user
-#   mark        "#": Gitea issues and pull requests share one numbering
-# Anything else, `wait` included, exits 2 so pr-watch polls.
-#
+# Verbs (contract in pr-watch): view [<n>], list, mark; others exit 2.
 # Repository from PR_WATCH_REPO (owner/name), else the origin remote.
-# Configured by GITEA_URL and GITEA_TOKEN, through gitea-api.
-#
+# Env: GITEA_URL and GITEA_TOKEN, used by gitea-api. Exit 2 on failure.
 # Requires: jq, git, and gitea-api beside this file.
 
 set -u
@@ -20,10 +13,7 @@ set -u
 API=$(dirname "$0")/gitea-api
 die() { echo "pr-watch-gitea: $*" >&2; exit 2; }
 
-# Every page of a list endpoint, one compact JSON array per page on stdout.
-# $2 picks the array out of a page. Stops at the first empty page, because a
-# server may cap `limit` below what was asked; a server ignoring `page` hits
-# the cap instead of looping forever.
+# Print each page of $1 (array picked by $2) until empty; the server may cap limit.
 pages() {
   case "$1" in *\?*) _sep='&' ;; *) _sep='?' ;; esac
   _p=1
@@ -44,7 +34,7 @@ repo() {
   else
     u=$(git remote get-url origin 2>/dev/null) || die "no PR_WATCH_REPO and no origin remote"
     u=${u%/}; u=${u%.git}
-    # scp-style user@host:owner/name has no scheme; drop everything to the colon.
+    # scp-style user@host:owner/name has no scheme.
     case "$u" in *://*) ;; *:*) u=${u#*:} ;; esac
     name=${u##*/}; u=${u%/*}; R=${u##*/}/$name
   fi
@@ -64,7 +54,7 @@ view() {
     br=$(git symbolic-ref --short HEAD 2>/dev/null) || die "not on a git branch"
     open=$(pages "repos/$R/pulls?state=open&sort=oldest" \
       '[.[] | {number, head: .head.ref, repo: (.head.repo.full_name // "" | ascii_downcase)}]') || exit 2
-    # Same branch name in someone's fork is a different pull request.
+    # A fork can have a branch of the same name.
     n=$(printf '%s' "$open" | jq -rs --arg b "$br" --arg r "$R" \
       '[add // [] | .[] | select(.head == $b and .repo == ($r | ascii_downcase))][0].number // empty')
     [ -n "$n" ] || die "no open pull request for branch $br in $R"
@@ -72,7 +62,7 @@ view() {
   fi
   n=$(printf '%s' "$pr" | jq -r '.number') || die "unreadable pull request JSON"
 
-  # Statuses and reviews only matter while open; a closed PR's head may be gone.
+  # A closed PR's head may be gone.
   st='[]' rv='[]' bp='{}' th='[]'
   if [ "$(printf '%s' "$pr" | jq -r '.state == "open" and (.merged | not)')" = true ]; then
     sha=$(printf '%s' "$pr" | jq -r '.head.sha')
@@ -80,13 +70,12 @@ view() {
     st=$(printf '%s' "$st" | jq -cs 'add // []')
     rv=$(pages "repos/$R/pulls/$n/reviews" '.') || exit 2
     rv=$(printf '%s' "$rv" | jq -cs 'add // []')
-    # Inline comments hang off each review; a pending review is an unsent draft.
+    # A pending review is an unsent draft.
     for id in $(printf '%s' "$rv" | jq -r '.[] | select(.state != "PENDING" and (.comments_count // 1) > 0) | .id'); do
       c=$("$API" "repos/$R/pulls/$n/reviews/$id/comments" </dev/null) || exit 2
       th=$(printf '%s' "$c" | jq -c --argjson th "$th" 'if type == "array" then $th + . else error("not a list") end') \
         || die "unexpected response from review $id comments"
     done
-    # The base branch carries its protection: required approvals and checks.
     base=$(printf '%s' "$pr" | jq -r '.base.ref')
     bp=$("$API" "repos/$R/branches/$base" </dev/null) || exit 2
   fi
@@ -95,23 +84,20 @@ view() {
     # Gitea fails a required-status merge on warning; unknown states fail closed.
     def state: {pending: "PENDING", success: "SUCCESS", skipped: "SUCCESS",
                 failure: "FAILURE", error: "ERROR", warning: "FAILURE"}[.] // "ERROR";
-    # Required contexts are globs; * and ? are honoured, anything else is literal.
+    # Required contexts are globs; only * and ? are wildcards.
     def globre: "^" + (gsub("(?<c>[.+()|^$\\\\{}\\[\\]])"; "\\\(.c)")
                        | gsub("\\*"; ".*") | gsub("\\?"; ".")) + "$";
     [ $st[] | {__typename: "StatusContext", context, state: (.status | state)} ] as $reported
-    # A required context that has not reported yet is pending, not absent.
     | [ if $bp.enable_status_check then $bp.status_check_contexts[]? else empty end
         | select(globre as $re | [$reported[].context | test($re)] | any | not)
         | {__typename: "StatusContext", context: ., state: "PENDING"} ] as $missing
     | ($reported + $missing) as $checks
-    # Before Gitea had a draft field, WIP:/[WIP] titles were the only signal.
+    # Older Gitea has no draft field, only WIP titles.
     | (if has("draft") then .draft == true
        else (.title // "" | test("^(WIP:|\\[WIP\\])"; "i")) end) as $draft
-    # False while Gitea is still checking (errs toward not ready), and for any
-    # WIP title, where mergeability is then unknown.
+    # Gitea reports not mergeable while still checking and for WIP titles.
     | (.mergeable == true) as $ok
-    # Gitea re-computes merge_base on every head or base push, and reports the
-    # PR not mergeable until it has; base.sha is the base tip at request time.
+    # Gitea is not mergeable until merge_base is recomputed after a push.
     | (.merge_base != .base.sha) as $behind
     | {
         number, title,
@@ -135,8 +121,7 @@ view() {
             then "APPROVED"
             else "REVIEW_REQUIRED" end),
         statusCheckRollup: $checks,
-        # Gitea keys a conversation by path and signed line (negative: old side)
-        # across all reviews, and resolves it through its first comment.
+        # Conversations key on path and signed line; the first comment holds resolution.
         reviewThreads: (
           $th | group_by([.path, (if (.position // 0) > 0 then .position
                                   else -(.original_position // 0) end)])
