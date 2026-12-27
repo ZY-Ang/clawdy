@@ -60,7 +60,7 @@ case "${1:-status}" in
         echo "  other session $(basename "$f"): open"
       done
     fi
-    [ "$others" -eq 0 ] && echo "  no other session has one open"
+    [ "$others" -gt 0 ] || echo "  no other session has one open"
     ;;
   *) echo "usage: interview-window open|close|status" >&2; exit 2 ;;
 esac

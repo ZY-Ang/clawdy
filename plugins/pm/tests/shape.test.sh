@@ -198,6 +198,21 @@ denynojq() { printf '%s' "$1" | PATH="$NOJQ" sh "$HERE/../hooks/deny-interrupt" 
 [ "$(deny '{"tool_name":"AskUserQuestion","permission_mode":"plan"}')" -eq 0 ] \
   && ok "plan mode needs no session id" || bad "plan without a session id"
 
+# A refusal that suggests a command must suggest one that runs.
+# suggested <command> <message>: that command, with its continuation lines.
+suggested() { printf '%s\n' "$2" | awk -v c="  $1 " 'index($0, c) == 1 { on = 1 } on { print } on && !/\\$/ { exit }'; }
+runs() {
+  cmd=$(suggested "$2" "$3")
+  [ -n "$cmd" ] || { bad "$1" "no $2 command in the message"; return 0; }
+  out=$(eval "$4 ${cmd#  "$2" } --dry-run" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && ok "$1" || bad "$1" "exit $rc: $out"
+}
+msg=$(aa "Q?" --context c 2>&1)
+runs "ask-async without --assume suggests a file-issue command that runs" file-issue "$msg" fi_
+msg=$(printf '{}' | sh "$BIN/../hooks/deny-interrupt" 2>&1)
+runs "deny-interrupt suggests an ask-async command that runs" ask-async "$msg" aa
+runs "deny-interrupt suggests a file-issue command that runs" file-issue "$msg" fi_
+
 echo "---"
 if [ "$fails" -eq 0 ]; then echo "$ran passed"; else echo "$fails of $ran failed"; fi
 exit $([ "$fails" -eq 0 ] && echo 0 || echo 1)
